@@ -1,6 +1,7 @@
 # URL 规范化改造规格（v1）
 
 > 状态：已实施（2026-10-31 分支 `refactor/url-normalization` 完成初版落地，见第 9 节；后续新增路由以代码与 `docs/design/08-api-spec.md` 为准）
+> 模块化重构（2026-12-25）：模块目录已按 `docs/design/10-modularization.md` 更名为 `bktModule/`、`dktModule/`、`apiModule/`，新增 `coreModule/`；本文历史实施记录中的旧路径保留，现状以代码与 DOC-10 为准。
 > 范围：全量重写，小程序客户端同步切换
 > 依据：现有 101 条路由的逐条审计
 
@@ -183,7 +184,7 @@
 | `/assignment/assignment_list/` | `/assignment/assignments/` | 页面 |
 | `/assignment/assignment_detail/<id>/` | `/assignment/assignments/<int:id>/` | 页面 |
 
-### 4.6 BKT（BKTModule，12 条）
+### 4.6 BKT（bktModule，12 条）
 
 页面 / 后台：
 
@@ -207,12 +208,12 @@
 | `/bkt/wx/process-learning-event/` | `/api/v1/learning-events/` | POST，与下条合并 |
 | `/bkt/process-learning-event/` | `/api/v1/learning-events/` | POST，同路径不同认证 |
 
-### 4.7 DKT（dkt_app，4 条）
+### 4.7 DKT（dktModule，4 条）
 
 | 现状 | 目标 | 说明 |
 |------|------|------|
 | `/dkt/mastery/<id>/` | `/api/v1/students/<int:id>/mastery/` | DKT 掌握度预测 |
-| `/dkt/my_mastery/` | `/api/v1/students/me/mastery/` | 快捷别名 |
+| `/dkt/my_mastery/` | `/api/v1/students/me/mastery/`（未实现；当前仅 `/api/v1/students/<int:id>/mastery/`） | 快捷别名（`me` 别名未落地） |
 | `/dkt/student/<id>/mastery/` | `/dkt/students/<int:id>/mastery/` | 页面 |
 | `/dkt/students/` | `/dkt/students/` | 页面 |
 

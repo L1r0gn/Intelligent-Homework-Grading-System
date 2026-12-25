@@ -1,37 +1,18 @@
 name: URL Convention CI
 
-# 只校验路由规范与引用完整性：
-#   1. manage.py check —— URLConf 能被完整加载（能抓到 import 错误、命名空间错误）
-#   2. tests/test_url_convention.py —— 6 条路由规范断言
-#   3. 路由清单导出到 Job Summary，方便 PR 评审时直接看改了哪些路径
+# 质量门禁（模块化重构后取消 paths 过滤，确保任何 Python/模板/配置改动都会触发）：
+#   1. compileall 语法编译检查（不装依赖即可发现语法错误）
+#   2. manage.py check —— URLConf 能被完整加载（抓 import 错误、命名空间错误）
+#   3. 全量 manage.py test（tests/ + 各 App 内 tests.py，含路由规范/迁移健康/越权/架构守卫/命名守卫）
+#   4. 路由清单导出到 Job Summary，方便 PR 评审时直接看改了哪些路径
 #
 # 说明：本仓库的 requirements.txt 历史上是 UTF-16 编码且末行被拼接，
-# 因此这里不依赖它，改为显式安装本检查所需的最小依赖集。
-#
-# 运维提醒：本 workflow 配置了 paths 过滤。若在分支保护里把它设为 required check，
-# 未命中这些路径的 PR 不会触发该检查，会一直显示 "Expected — waiting"。
-# 需要必过时，请去掉 paths 过滤，或改用独立的 "始终运行" 汇总 job。
+# 因此这里显式安装检查所需的最小依赖集。
 
 on:
   push:
     branches: [main]
-    paths:
-      - '**/urls.py'
-      - '**/api_urls.py'
-      - 'api/**'
-      - '**/views.py'
-      - '**/templates/**'
-      - 'tests/**'
-      - '.github/workflows/url-ci.yml'
   pull_request:
-    paths:
-      - '**/urls.py'
-      - '**/api_urls.py'
-      - 'api/**'
-      - '**/views.py'
-      - '**/templates/**'
-      - 'tests/**'
-      - '.github/workflows/url-ci.yml'
   workflow_dispatch:
 
 concurrency:
@@ -81,6 +62,14 @@ jobs:
           cache: 'pip'
           cache-dependency-path: '.github/workflows/url-ci.yml'
 
+      - name: 语法编译检查
+        run: |
+          python -m compileall -q \
+            manage.py deploy.py file_uploads.py \
+            apiModule bktModule coreModule dktModule gradingModule \
+            userManageModule questionManageModule assignmentAndClassModule \
+            IntelligentHomeworkGradingSystem tests
+
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
@@ -126,8 +115,8 @@ jobs:
       - name: Django 自检
         run: python manage.py check
 
-      - name: 路由规范 / 迁移健康度 / 越权测试
-        run: python manage.py test tests -v 2 --noinput
+      - name: 全量测试（路由规范 / 迁移健康 / 越权 / 架构与命名守卫 / 各 App 测试）
+        run: python manage.py test --noinput -v 2
 
       - name: 导出路由清单
         if: always()

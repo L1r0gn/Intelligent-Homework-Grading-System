@@ -9,6 +9,8 @@
 | 维护人 | 项目组 |
 | 基线 | 分支 `fix/grading-status-consistency` @ `d315997` |
 
+> **模块化重构同步（DOC-10）**：`questionManageModule/views.py` 已拆为 `views/` 包（`problem_views.py`、`import_views.py`、`wx_views.py`、`knowledge_point_views.py`、`meta_views.py`），`handle_problem_creation` 等业务逻辑下沉到 `services/`（`problem_service.py`、`import_service.py`、`random_question_service.py`、`stats_service.py`、`subject_service.py`），只读查询在 `selectors.py`；`views/__init__.py` re-export 全部既有视图名，`X.views.<func>` 导入路径不变。`questions/meta/` 的 `problem_meta_data` 现由本模块 `views/meta_views.py` 提供（`assignmentAndClassModule/views/meta.py` 已删除）。`numpy` 与 `dktModule.recommendation_utils.get_user_mastery_probabilities` 均移入 `services/random_question_service.py` 函数内惰性导入（顶层不再导入 torch/numpy/dktModule）。管理视图装饰器统一来自 `userManageModule/decorators.py`：`@admin_required(preserve_next=True, on_denied='dashboard')`。`deploy.py` 已移除 `pybloom_live` 检查。现状以当前代码与 [DOC-10](./10-modularization.md) 为准。
+
 ## 1. 目的与范围
 
 本篇描述 `questionManageModule`（题库模块）的 as-built 设计，以及题目详情接口使用的 Redis 缓存方案，是题目管理、知识点维护、批量导入、小程序题目读取与掌握度写入的权威说明。
@@ -29,7 +31,7 @@
 - 用户、班级、角色与 Session/JWT 认证细节（见 [DOC-03](./03-user-and-auth.md)）。
 - 作业发布、提交与批改链路的完整规则（见 [DOC-05](./05-assignment-and-grading.md)）；本篇只引用其触发掌握度的位置。
 - BKT / DKT 算法参数、状态更新与推荐模型（见 [DOC-06](./06-bkt.md)、[DOC-07](./07-dkt-and-recommendation.md)）。
-- 全量路由与 `API-*` 编号（见 [DOC-08](./08-api-spec.md)）；未实施的 URL 规范化规划见 [URL_SPEC](../URL_SPEC.md)，不写入本篇现状结论。
+- 全量路由与 `API-*` 编号（见 [DOC-08](./08-api-spec.md)）；URL 规范化规格已实施，见 [URL_SPEC](../URL_SPEC.md) 第 9 节（其第 1–8 节的历史审计不写入本篇现状结论）。
 
 ## 2. 术语与缩写
 
@@ -51,7 +53,7 @@
 | 题目详情缓存 | `question:detail:{id}` | Redis 缓存键，基础 TTL 300s，±20% 随机抖动 |
 | 单飞锁 | `_lock_key(key)` | `question:detail:{id}:lock`，通过 `cache.add` 原子占锁，超时 5s |
 | 缓存三件套 | 穿透 / 击穿 / 雪崩 | 防穿透使用激活题目索引（原 pybloom 布隆已替换），防击穿使用单飞锁，防雪崩使用 TTL 抖动 |
-| 掌握度入口 | `MasteryService` | 定义于 `gradingModule/analysis_logic.py`，由批改任务触发 |
+| 掌握度入口 | `MasteryService` | 实现位于 `gradingModule/services/mastery_service.py`（`gradingModule/analysis_logic.py` 保留为兼容 shim），由批改 pipeline 触发 |
 
 ## 3. 概述
 
@@ -62,10 +64,10 @@
 | 文件 | 职责 |
 | --- | --- |
 | `questionManageModule/models.py` | TBL-004 ~ TBL-013 共 10 个模型 |
-| `questionManageModule/views.py` | 页面 CRUD、批量导入与审核、小程序 JSON 视图、自定义 `admin_required`、`handle_problem_creation` |
+| `questionManageModule/views/` 包 | 页面 CRUD（`problem_views`）、批量导入与审核（`import_views`）、小程序 JSON 视图（`wx_views`）、知识点视图（`knowledge_point_views`）、元数据/上传（`meta_views`）；仅参数解析与响应，附 `services/`（`problem_service` 的 `handle_problem_creation` 等）与 `selectors.py` |
 | `questionManageModule/cache_utils.py` | 激活题目索引（Redis SET）、`get_cached`、TTL 抖动、`delete_question_detail_cache` |
 | `questionManageModule/urls.py` | 管理端页面路由，`app_name = 'question'`，挂在 `/question/` |
-| `questionManageModule/api_urls.py` | 题库 JSON 接口，`app_name = 'question_api'`，由 `api/v1/urls.py` 汇总到 `/api/v1/`；`questions/meta/` 视图定义在 `assignmentAndClassModule/views.py` |
+| `questionManageModule/api_urls.py` | 题库 JSON 接口，`app_name = 'question_api'`，由 `apiModule/v1/urls.py` 汇总到 `/api/v1/`；`questions/meta/` 视图在基线定义于 `assignmentAndClassModule/views.py`，重构后由本模块 `views/meta_views.py::problem_meta_data` 提供（见 [DOC-10](./10-modularization.md)） |
 | `questionManageModule/admin.py` | 空文件，未向 Django Admin 注册题库模型 |
 | `questionManageModule/management/commands/import_questions.py` | 命令行 JSON 批量导入 |
 | `questionManageModule/templates/` | 题目列表/创建/编辑/详情/删除确认、JSON 导入与审核、知识点列表/表单等模板 |
@@ -80,7 +82,7 @@ flowchart LR
     QApi --> QView
     QView --> ORM["MySQL (TBL-004 ~ TBL-013)"]
     QView --> Cache["Redis db1: question:detail:{id} / question:active_ids"]
-    QApi --> DKT["dkt_app.recommendation_utils (随机出题)"]
+    QApi --> DKT["dktModule.recommendation_utils (随机出题)"]
     Grade["gradingModule 批改任务"] --> Mastery["MasteryService"]
     Mastery --> ORM
     Assign["assignmentAndClassModule 作业接口"] --> ORM
@@ -96,14 +98,14 @@ flowchart LR
 
 #### 4.1.1 创建
 
-- 核心函数 `questionManageModule/views.py` 的 `handle_problem_creation` 在 `transaction.atomic()` 中依次创建 `ProblemContent`、可选 `Answer`、`Problem`，并写入标签与知识点 M2M。
+- 核心函数 `questionManageModule/services/problem_service.py` 的 `handle_problem_creation`（原 `views.py`）在 `transaction.atomic()` 中依次创建 `ProblemContent`、可选 `Answer`、`Problem`，并写入标签与知识点 M2M。
   - `ProblemContent` 只写入 `content`；函数参数 `content_data` 被接收但**没有赋值给 `ProblemContent.content_data`**。
   - `Answer` 仅在 `answer_data['content']` 非空时创建；`content` 经 `strip_tags` 处理，`explanation` 原样保存，`answer_data` 中的 `content_data` 也未落库。
 - Web 管理端 `question_create`（`GET/POST /question/problems/new/`）：
   - 读取 `title`、`difficulty`、`problem_type`、`subject`、`estimated_time`、`content`、`content_data`、`points`、`knowledge_points`、`answer_content`、`answer_explanation`、`answer_content_data`。
   - 对应模板 `question_create.html` 实际只提供 `title`、`content`、`difficulty`、`problem_type`、`subject`、`estimated_time`、`answer_content`、`answer_explanation`；未提供 `points`、知识点、标签、`content_data` 输入，因此页面新建题目默认 `points=0`、无知识点、无标签。
   - 成功后调用 `rebuild_question_index()` 重建激活题目索引；异常时记录日志、`messages.error` 并渲染 `question_update.html`。
-- 作业联动创建 `assignmentAndClassModule/views.py` 的 `push_assignment`（`POST /api/v1/assignments/`）会直接通过 ORM 创建 `Answer`、`ProblemContent`、`Problem` 并写入标签与知识点，**不经过 `handle_problem_creation`，也不调用 `rebuild_question_index()` 或清理题目详情缓存**；该接口的权限与作业字段规则属于 [DOC-05](./05-assignment-and-grading.md)。
+- 作业联动创建 `assignmentAndClassModule/views/api_teacher.py::push_assignment`（服务实现 `services/assignment_service.py`，`POST /api/v1/assignments/`）会直接通过 ORM 创建 `Answer`、`ProblemContent`、`Problem` 并写入标签与知识点，**不经过 `handle_problem_creation`，也不调用 `rebuild_question_index()` 或清理题目详情缓存**；该接口的权限与作业字段规则属于 [DOC-05](./05-assignment-and-grading.md)。
 - 批量导入路径见 §4.2。
 
 #### 4.1.2 更新
@@ -202,7 +204,7 @@ AJAX 创建接口共用 `_ajax_create_model_instance`：校验 `name` 非空与�
 - 当前没有题目附件上传接口或表单：`question_create.html` / `question_update.html` 均无附件字段；`question_detail.html` 只在 `question.attachment` 存在时提示“此题目包含附件信息”，不提供下载链接。
 - `POST /api/v1/uploads/images/`（`wx_upload_image`）是通用图片上传接口，不创建 `ProblemAttachment`：
   - 仅接受 POST；`user_attribute < 2` 返回 403；文件字段取 `file` 或 `image`。
-  - 调用 `file_uploads.save_image(upload, 'uploads/YYYY/MM')`：限制 5MB，扩展名白名单 `.jpg/.jpeg/.png/.gif/.webp/.bmp`，以 UUID 文件名保存，返回 `MEDIA_URL` 拼接的绝对地址。
+  - 调用 `coreModule.uploads.save_image(upload, 'uploads/YYYY/MM')`（根 `file_uploads.py` 为兼容 shim）：限制 5MB，扩展名白名单 `.jpg/.jpeg/.png/.gif/.webp/.bmp`，以 UUID 文件名保存，返回 `MEDIA_URL` 拼接的绝对地址。
   - 模板注释提到可用于题目附件预览，但不会写入题目表或附件表。
 
 ### 4.4 知识点树与统计
@@ -215,7 +217,7 @@ AJAX 创建接口共用 `_ajax_create_model_instance`：校验 `name` 非空与�
   - 删除为 POST `kp.delete()`（物理删除），无服务端确认分支；级联影响包括 `Problem.knowledge_points` M2M 关系行、`StudentMastery`（`CASCADE`）、BKT 的 `BKTKnowledgeModel` / `LearningTrace` / `BKTStudentState` / `BKTClassAnalytics`（均为 `CASCADE`）。
 - 统计现状：
   - 没有知识点维度的题量/掌握度聚合接口；管理端只在模板中展示科目维度的题量 `Subject.objects.annotate(question_count=Count('problem'))`，并以 `200+` 封顶显示。
-  - 掌握度与学习轨迹按 `KnowledgePoint` 维度存储（无父子汇总）；DKT 的输入维度等于知识点总数（`dkt_app/recommendation_utils.py` 动态计算），新增/删除知识点后需要重新训练模型，详见 [DOC-07](./07-dkt-and-recommendation.md)。
+  - 掌握度与学习轨迹按 `KnowledgePoint` 维度存储（无父子汇总）；DKT 的输入维度等于知识点总数（`dktModule/recommendation_utils.py` 动态计算），新增/删除知识点后需要重新训练模型，详见 [DOC-07](./07-dkt-and-recommendation.md)。
   - `KnowledgePoint` 没有 `(subject, name)` 唯一约束，允许同科目重名知识点。
 
 ### 4.5 题目详情缓存设计
@@ -238,7 +240,7 @@ AJAX 创建接口共用 `_ajax_create_model_instance`：校验 `name` 非空与�
 
 **业务规则 BR-04-05**：修改题目、题目内容或答案后必须调用 `delete_question_detail_cache(id)` 使详情缓存失效；删除题目或上下架后还必须重建激活题目索引。
 
-题目详情读取流程如下（`questionManageModule/views.py` 的 `wx_get_question_by_id` 与 `questionManageModule/cache_utils.py` 的 `question_may_exist`、`get_cached`）：
+题目详情读取流程如下（`questionManageModule/views/wx_views.py::wx_get_question_by_id` 与 `questionManageModule/cache_utils.py` 的 `question_may_exist`、`get_cached`）：
 
 ```mermaid
 flowchart TD
@@ -306,11 +308,11 @@ flowchart TD
 
 - `_redis()` 结果为 `None` 时 `question_may_exist` 直接查库；`rebuild_question_index()` 返回 `False`。Redis 报错（`redis.RedisError` 等）在 `question_may_exist` 中捕获并记录 warning 后回退 DB `exists()`。
 - 注意：详情缓存本身通过 Django `cache` API 读写，没有额外的异常兜底；若 Redis 整体不可用，`cache.get/set/delete` 会抛异常并落入 `wx_get_question_by_id` 的兜底 `except`，返回 500 JSON。
-- 测试覆盖：`tests/test_p1_hardening.py` 的 `QuestionIndexFallbackTest` 覆盖非 Redis 后端退化直查 DB、下架题目判不存在；`QuestionDetailContractTest` 覆盖详情接口隐藏 `subject_id` 且不污染缓存。`questionManageModule` 自身没有 `tests.py`。
+- 测试覆盖：`tests/test_p1_hardening.py` 的 `QuestionIndexFallbackTest` 覆盖非 Redis 后端退化直查 DB、下架题目判不存在；`QuestionDetailContractTest` 覆盖详情接口隐藏 `subject_id` 且不污染缓存。`questionManageModule` 自身没有 `tests.py`；重构后 `tests/test_architecture.py` 额外守护本模块所有 `.py` 顶层不得 import `torch`/`numpy`/`dktModule`。
 
 ### 4.6 掌握度计算（`StudentMastery`）
 
-- 入口文件：`gradingModule/analysis_logic.py` 的 `MasteryService`（模型定义在 `questionManageModule/models.py`，见 TBL-013）。
+- 入口文件：`gradingModule/services/mastery_service.py` 的 `MasteryService`（`gradingModule/analysis_logic.py` 保留为 re-export shim；模型定义在 `questionManageModule/models.py`，见 TBL-013）。
 - 方法：
   - `MasteryService.update_mastery_after_grading(submission_instance)`：遍历 `submission.problem.knowledge_points.all()`，对每个知识点调用 `calculate_mastery(student_id, kp.id)`；题目未关联知识点时直接返回；整体用 `try/except` 捕获并只记录日志。
   - `MasteryService.calculate_mastery(student_id, knowledge_point_id)`：计算并写回 `StudentMastery`。
@@ -352,7 +354,7 @@ flowchart TD
 
 ### 6.1 管理端页面路由（`questionManageModule/urls.py`，挂载 `/question/`）
 
-所有视图均使用 `questionManageModule/views.py` 自定义的 `admin_required` 装饰器：未登录重定向 `user:login?next=...`，`user_attribute < 3` 记录消息并重定向 `dashboard`。
+所有视图均使用 `userManageModule/decorators.py` 的 `@admin_required(preserve_next=True, on_denied='dashboard')`（基线为 `questionManageModule/views.py` 本地副本，重构后已删除）：未登录重定向 `user:login?next=...`，`user_attribute < 3` 记录消息并重定向 `dashboard`。
 
 | 方法 | 路径 | 视图 | 说明 |
 | --- | --- | --- | --- |
@@ -370,20 +372,20 @@ flowchart TD
 | GET, POST | `/question/knowledge-points/<int:kp_id>/edit/` | `knowledge_point_update` | 编辑知识点 |
 | POST | `/question/knowledge-points/<int:kp_id>/delete/` | `knowledge_point_delete` | 物理删除知识点 |
 
-### 6.2 JSON 接口（`/api/v1/`，由 `api/v1/urls.py` 汇总）
+### 6.2 JSON 接口（`/api/v1/`，由 `apiModule/v1/urls.py` 汇总）
 
-`questionManageModule/api_urls.py` 定义 `app_name = 'question_api'`，路由挂在 `/api/v1/` 下；`questions/meta/` 的视图定义在 `assignmentAndClassModule/views.py`。
+`questionManageModule/api_urls.py` 定义 `app_name = 'question_api'`，路由挂在 `/api/v1/` 下；`questions/meta/` 的视图在基线定义在 `assignmentAndClassModule/views.py`，重构后由 `questionManageModule/views/meta_views.py::problem_meta_data` 提供（见 [DOC-10](./10-modularization.md)）。
 
 | 方法 | 路径 | 视图 | 认证 / 权限 | 行为要点 |
 | --- | --- | --- | --- | --- |
 | GET | `/api/v1/questions/meta/` | `problem_meta_data` | `jwt_login_required`（任意登录角色） | 返回 `{success:true, data:{problemTypes, subjects, tags, knowledgePoints}}`；题型仅取 `is_active=True`；知识点仅 `id/name/subject_id` |
-| GET | `/api/v1/questions/random/` | `wx_question_detail_random` | `jwt_login_required`（GET 专用） | 参数 `subject_id`、`problem_type_id`、`kp_id`；学生仅限授权科目。指定 `kp_id` 时在该知识点下 `order_by('?')` 随机取一题；否则调用 `dkt_app.recommendation_utils.get_user_mastery_probabilities`，筛出掌握概率 `< 0.7` 的知识点，以 `(1 - mastery) ** 0.7` 加权随机抽样，最多尝试 5 次，失败回退全量随机；无题返回 404；响应 `{question:{id, content, problem_type}}`（不含 `content_data`） |
+| GET | `/api/v1/questions/random/` | `wx_question_detail_random` | `jwt_login_required`（GET 专用） | 参数 `subject_id`、`problem_type_id`、`kp_id`；学生仅限授权科目。指定 `kp_id` 时在该知识点下 `order_by('?')` 随机取一题；否则在 `services/random_question_service.py` 函数内延迟导入 `dktModule.recommendation_utils.get_user_mastery_probabilities`（见 DOC-10），筛出掌握概率 `< 0.7` 的知识点，以 `(1 - mastery) ** 0.7` 加权随机抽样，最多尝试 5 次，失败回退全量随机；无题返回 404；响应 `{question:{id, content, problem_type}}`（不含 `content_data`） |
 | GET | `/api/v1/questions/search/` | `wx_search_questions` | `jwt_login_required` | 参数 `keyword`、`kp_id`、`subject_id`、`problem_type_id`、`page`；仅 `is_active=True`，学生按授权科目过滤（无授权时返回空结果）；每页 21 条，按 `-create_time` 排序；返回 `{success, data:[{id,title,problem_type,problem_type_code,difficulty,knowledge_points,content_preview}], total, page, total_pages}` |
 | GET | `/api/v1/questions/<int:question_id>/` | `wx_get_question_by_id` | `jwt_login_required` | 先 `question_may_exist`（404），再读/回填 `question:detail:{id}` 缓存；学生按 `authorized_subjects` 复查科目权限（403）；响应 `{success:true, question:{id, content, content_data, problem_type, problem_type_code, points, difficulty, answer, analysis}}`；异常返回 500 |
 | GET | `/api/v1/students/me/stats/` | `wx_get_student_stats` | `jwt_login_required`（任意登录角色，按 `request.user` 统计） | 已批改提交数 `total_questions`、当前学生 `StudentMastery` 列表（降序）、平均掌握度 `avg_mastery`；返回 `{success:true, data:{total_questions, avg_mastery, stats_list}}` |
 | POST | `/api/v1/subjects/` | `ajax_create_subject` | `admin_required`（Session + CSRF，仅 POST） | 请求体 JSON `{name, code?}`；重名 400；成功 201 `{id, name}` |
 | POST | `/api/v1/problem-types/` | `ajax_create_problem_type` | `admin_required`（Session + CSRF，仅 POST） | 同上；`code` 自动生成按 50 字符截断但字段上限 20 |
-| POST | `/api/v1/uploads/images/` | `wx_upload_image` | `csrf_exempt` + `jwt_login_required`，`user_attribute >= 2` | `multipart/form-data`，字段 `file` 或 `image`；经 `file_uploads.save_image` 校验保存；成功返回 `{success:true, url}`；方法非 POST 或校验失败返回 400/405 |
+| POST | `/api/v1/uploads/images/` | `wx_upload_image` | `csrf_exempt` + `jwt_login_required`，`user_attribute >= 2` | `multipart/form-data`，字段 `file` 或 `image`；经 `coreModule.uploads.save_image` 校验保存；成功返回 `{success:true, url}`；方法非 POST 或校验失败返回 400/405 |
 
 权限说明：`jwt_login_required`（`userManageModule/decorators.py`）解析 `Authorization: Bearer <token>`，缺失/格式错误/过期/用户不存在/账号停用分别返回 401（`code` 为 `401`、`40101`、`40102`、`40103`、`40104`），并通过 `request.user` 暴露当前用户。管理端页面与 AJAX 元数据接口使用 Session 认证，JWT 请求不会被视为已登录。
 
@@ -391,7 +393,7 @@ flowchart TD
 
 ### 7.1 权限
 
-- **管理端写操作**：题目 CRUD、批量操作、导入/审核、模板下载、知识点 CRUD 均要求 `admin_required`（`user_attribute >= 3`，Session 登录）。`questionManageModule/views.py` 自定义的 `admin_required` 与 `userManageModule/decorators.py` 的 `admin_required` 行为略有差异：前者未登录跳 `user:login?next=...`，无权限跳 `dashboard`；后者无权限跳 `question:problem_list`。题库视图使用的是前者。
+- **管理端写操作**：题目 CRUD、批量操作、导入/审核、模板下载、知识点 CRUD 均要求 `admin_required`（`user_attribute >= 3`，Session 登录）。`questionManageModule` 使用共享装饰器 `userManageModule/decorators.py::admin_required(preserve_next=True, on_denied='dashboard')`：未登录跳 `user:login?next=...`，无权限跳 `dashboard`（基线为模块内本地副本，重构后已删除并统一到此参数组合）。
 - **小程序读操作**：题目元数据、详情、随机、搜索、学生统计均只要求 `jwt_login_required`，不区分教师/管理员/学生角色；对 `user_attribute == 1`（学生）额外按 `user.authorized_subjects` 限制科目。
   - 详情接口：即使缓存命中，仍在返回前用 `subject_id` 复查授权（§4.5）。
   - 随机接口：三个分支（`kp_id`、掌握度推荐、随机回退）都对学生拼接 `subject__in=authorized_subjects`，学生无任何授权科目时直接返回 404。
@@ -409,7 +411,7 @@ flowchart TD
 - `question_batch_action`：`queryset.delete()` 与 `queryset.update(...)` 各自执行；没有把删除、清缓存、重建索引放在同一事务/`finally` 中，中途异常会遗留未清理的缓存或未重建的索引。
 - `question_import_review`：逐条调用 `handle_problem_creation`，每条独立事务，整体不是原子的；失败条目记录后继续处理其余条目。
 - `import_questions`：逐条独立事务，整体不是原子的；命令结束不重建激活题目索引。
-- 旁路：`push_assignment`、`update_assignment` 在 `assignmentAndClassModule/views.py` 上使用 `@transaction.atomic` 包裹整个视图，保证作业与题目的创建/修改原子性；但不涉及题目详情缓存清理与激活索引重建。
+- 旁路：`push_assignment`、`update_assignment` 在 `assignmentAndClassModule/views/api_teacher.py` 上使用 `@transaction.atomic` 包裹整个视图（服务实现 `services/assignment_service.py`），保证作业与题目的创建/修改原子性；但不涉及题目详情缓存清理与激活索引重建。
 
 ### 7.3 异常与降级
 
@@ -435,8 +437,8 @@ flowchart TD
 | R5 布隆过滤器是进程内状态 | 进程内 `pybloom_live` 布隆在多 Worker 下不一致；建议迁移 Redis Bitmap 或在 Admin `save_model`/`delete_model` 补重建 | **已修复（实现已替换）**：提交 `5963e1e` 已移除 `pybloom_live`，改为 Redis SET `question:active_ids`（多进程共享、索引丢失时自愈、Redis 不可用退化为 DB 查询）；`questionManageModule/admin.py` 为空，题库模型未注册 Django Admin，因此“Admin 钩子补重建”建议不再适用。残余约束：索引仍是全量快照，依赖调用方触发 `rebuild_question_index()`，导入/作业旁路等遗漏点会造成 404（见 §8.2） |
 | R6 缓存值被原地修改 | `wx_get_question_by_id` 对缓存 `data` 执行 `data.pop('subject_id')`，切换非序列化缓存后端会污染缓存 | **已修复**：基线已改为构造新字典剔除 `subject_id`；`tests/test_p1_hardening.py` 的 `QuestionDetailContractTest` 验证缓存中仍保留 `subject_id` 且响应不泄露。该改动属于防御性修复（Django Redis/LocMem 后端读写均序列化返回副本，旧写法实际未污染缓存），保留新写法与测试契约即可 |
 | R1 `requirements.txt` 损坏 | 文件 UTF-16、末行拼接，`pybloom-live` 未安装导致缓存模块导入失败 | **已修复**：当前 `requirements.txt` 为正常 UTF-8 行格式，且条目中已不再包含 `pybloom-live`；缓存模块也不再导入 `pybloom_live` |
-| R4 依赖清单不完整 | `questionManageModule/views.py` 需要 `numpy`、`dkt_app` 需要 `torch`，但 requirements 未声明 | **部分过期**：当前 `requirements.txt` 末尾已列出 `numpy==2.2.6`、`torch==2.14.1`；但 `deploy.py` 的 `REQUIRED_MODULES` 仍要求导入 `pybloom_live`，而 `requirements.txt` 已移除 `pybloom-live`，全新环境跑 `deploy.py check` 会报缺依赖（新增不一致，见 §8.2） |
-| R8 测试覆盖极低 | `questionManageModule`、`BKTModule` 为零测试 | **部分变化**：`questionManageModule` 仍没有自己的 `tests.py`，但根目录 `tests/test_p1_hardening.py` 已覆盖缓存索引退化/下架拦截/详情契约，`tests/test_authorization.py` 覆盖提交越权，`tests/test_url_convention.py` 覆盖路由规范，`tests/test_migrations.py` 覆盖迁移健康度；掌握度计算与题库管理视图仍无回归测试 |
+| R4 依赖清单不完整 | `questionManageModule/views.py` 需要 `numpy`、`dktModule` 需要 `torch`，但 requirements 未声明 | **已修复（部分过期）**：`requirements.txt` 末尾已列出 `numpy==2.2.6`、`torch==2.14.1`；重构后 `numpy` 移入 `services/random_question_service.py` 函数内惰性导入，`deploy.py::REQUIRED_MODULES` 已移除 `pybloom_live` 并包含 `numpy`/`torch`；仍存在 `requirements_py3.10.txt`/`requirements_py3.8.txt` 快照缺 `numpy`/`torch` 的漂移 |
+| R8 测试覆盖极低 | `questionManageModule`、`bktModule` 为零测试 | **部分变化**：`questionManageModule` 仍没有自己的 `tests.py`，但根目录 `tests/` 现有 7 个测试模块（共 57 个测试方法）：`test_p1_hardening.py` 覆盖缓存索引退化/下架拦截/详情契约，`test_authorization.py` 覆盖提交越权，`test_url_convention.py` 覆盖路由规范，`test_migrations.py` 覆盖迁移健康度，`test_module_naming.py`/`test_architecture.py`/`test_decorators.py` 守护命名、层次依赖（含本模块顶层禁 torch/numpy/dktModule）与装饰器契约；掌握度计算与题库管理视图仍无回归测试 |
 
 ### 8.2 代码核实发现的问题与技术债
 
@@ -467,7 +469,7 @@ flowchart TD
    - `ScoringPoint` 无管理入口且批改不读取；`ProblemAttachment` 无题目附件上传入口（`wx_upload_image` 只保存通用图片，不创建附件记录）；`ProblemTag` 无独立管理页面；`Problem.got_points` 字段全仓库无业务引用。
    - `questionManageModule/admin.py` 为空，所有题库模型未注册 Django Admin。
 8. **依赖与配置残余**：
-   - `deploy.py` 的 `REQUIRED_MODULES` 仍包含 `('pybloom_live', 'pybloom-live')`，而 `requirements.txt` 已移除 `pybloom-live`，缓存代码也不再导入它；`deploy.py check` 在全新环境会误报缺依赖，应同步移除。
+   - `deploy.py` 的 `REQUIRED_MODULES` 在重构后已移除 `('pybloom_live', 'pybloom-live')`，改为检查 `numpy`、`torch` 等实际依赖，与 `requirements.txt` 一致（原误报缺依赖问题已修复）；
    - `docs/PROJECT_MEMORY.md` 的缓存段（§2.5）仍描述 `pybloom_live` 布隆，属过时描述；§2.4 写作“`User.authorized_subjects`（M2M）”，实际授权 M2M 定义在 `Subject.authorized_students`（用户侧反向名 `authorized_subjects`）。
 9. **旧文档差异**：`questionManageModule/info.md` 声称“软删除与版本控制”“多题型支持（选择/填空/简答）”“事务处理与错误回滚”，与现状不完全一致——删除为物理删除、无版本控制；题型由 `ProblemType` 数据表定义而非固定三种；`question_update` 存在 JSON 解析失败时的部分提交；该旧文档已过时，应仅以本卷与 [DOC-02](./02-data-model.md) 为准。
 
@@ -486,14 +488,14 @@ flowchart TD
 - 数据模型（字段级、ER、索引、迁移）：[DOC-02 数据模型](./02-data-model.md)
   - [TBL-004 Subject](./02-data-model.md#tbl-004-subject)、[TBL-005 KnowledgePoint](./02-data-model.md#tbl-005-knowledgepoint)、[TBL-006 ProblemType](./02-data-model.md#tbl-006-problemtype)、[TBL-007 ProblemTag](./02-data-model.md#tbl-007-problemtag)、[TBL-008 ProblemContent](./02-data-model.md#tbl-008-problemcontent)、[TBL-009 Answer](./02-data-model.md#tbl-009-answer)、[TBL-010 ScoringPoint](./02-data-model.md#tbl-010-scoringpoint)、[TBL-011 ProblemAttachment](./02-data-model.md#tbl-011-problemattachment)、[TBL-012 Problem](./02-data-model.md#tbl-012-problem)、[TBL-013 StudentMastery](./02-data-model.md#tbl-013-studentmastery)
 - 相关卷：[DOC-01 架构](./01-architecture.md)、[DOC-03 用户与认证](./03-user-and-auth.md)、[DOC-05 作业与批改](./05-assignment-and-grading.md)（`Submission`、批改状态机、掌握度触发上下文）、[DOC-06 BKT](./06-bkt.md)（`LearningTrace`、知识点掌握概率）、[DOC-07 DKT 与推荐](./07-dkt-and-recommendation.md)（随机出题使用的 DKT 推理与知识点维度）、[DOC-08 接口规范](./08-api-spec.md)（全量路由与 `API-*` 编号）。
-- 背景与差异记录：[PROJECT_MEMORY](../PROJECT_MEMORY.md)（项目记忆与风险 R1–R10，缓存相关描述以本卷 §8.1 核实结论为准）、`99-doc-code-diff.md`（文档与代码差异清单附录，由设计文档维护，见 [99-doc-code-diff.md](./99-doc-code-diff.md)）、[URL_SPEC](../URL_SPEC.md)（URL 规范化规划，未实施）。
+- 背景与差异记录：[PROJECT_MEMORY](../PROJECT_MEMORY.md)（项目记忆与风险 R1–R10，缓存相关描述以本卷 §8.1 核实结论为准）、`99-doc-code-diff.md`（文档与代码差异清单附录，由设计文档维护，见 [99-doc-code-diff.md](./99-doc-code-diff.md)）、[URL_SPEC](../URL_SPEC.md)（URL 规范化规格，已于 2026-10-31 实施，见其第 9 节）。
 - 代码目录与文件：
-  - `questionManageModule/`（`models.py`、`views.py`、`cache_utils.py`、`urls.py`、`api_urls.py`、`admin.py`、`management/commands/import_questions.py`、`templates/`、`migrations/`）
-  - `gradingModule/analysis_logic.py`（`MasteryService`）、`gradingModule/tasks.py`（触发点）、`gradingModule/models.py`（`Submission` 字段与 `is_correct` 阈值）
-  - `assignmentAndClassModule/views.py`（`problem_meta_data`、`push_assignment`、`update_assignment`）、`assignmentAndClassModule/models.py`（`Assignment.problem` `PROTECT`）
-  - `dkt_app/recommendation_utils.py`（`get_user_mastery_probabilities`）、`file_uploads.py`（`save_image`）
-  - `IntelligentHomeworkGradingSystem/settings.py`（`CACHES`、Redis db0/db1 配置）、`api/v1/urls.py`（API 汇总）
-  - `tests/test_p1_hardening.py`、`tests/test_authorization.py`、`tests/test_url_convention.py`、`tests/test_migrations.py`
+  - `questionManageModule/`（`models.py`、`views/` 包、`services/` 包、`selectors.py`、`cache_utils.py`、`urls.py`、`api_urls.py`、`admin.py`、`management/commands/import_questions.py`、`templates/`、`migrations/`）
+  - `gradingModule/services/mastery_service.py`（`MasteryService`，`analysis_logic.py` 为 shim）、`gradingModule/services/grading_pipeline.py`（触发点，`tasks.py` 为薄入口）、`gradingModule/models.py`（`Submission` 字段与 `is_correct` 阈值）
+  - `questionManageModule/views/meta_views.py`（`problem_meta_data`）、`assignmentAndClassModule/views/api_teacher.py`（`push_assignment`、`update_assignment`；`services/assignment_service.py`）、`assignmentAndClassModule/models.py`（`Assignment.problem` `PROTECT`）
+  - `dktModule/recommendation_utils.py`（`get_user_mastery_probabilities`）、`coreModule/uploads.py`（`save_image`；根 `file_uploads.py` 为兼容 shim）
+  - `IntelligentHomeworkGradingSystem/settings.py`（`CACHES`、Redis db0/db1 配置）、`apiModule/v1/urls.py`（API 汇总）
+  - `tests/test_p1_hardening.py`、`tests/test_authorization.py`、`tests/test_url_convention.py`、`tests/test_migrations.py`、`tests/test_module_naming.py`、`tests/test_architecture.py`、`tests/test_decorators.py`
 
 ## 10. 修订记录
 

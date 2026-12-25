@@ -11,14 +11,16 @@
 
 ---
 
+> **模块化重构同步（DOC-10）**：`userManageModule/views.py` 与顶层 `class_views.py` 已拆分为 `views/` 包（`auth_views.py`、`user_views.py`、`class_views.py`），`views/__init__.py` 与顶层 `class_views.py` 继续 re-export 全部既有名；`admin_required` / `student_required` / `teacher_required` 统一到 `userManageModule/decorators.py` 单一定义（原各模块本地副本已删除），各模块按 `on_denied` / `preserve_next` / `log_denial` 保持既有跳转行为；`create_class`、`class_add`、`class_detail`、`generate_class_code` 等未路由旧函数已删除；`settings.py` 的 `distutils` 导入已移除。本卷中形如 `views.py::func` 的引用均指 `views/` 包内同名函数（`X.views.func` 导入路径不变）。现状以当前代码与 [DOC-10](./10-modularization.md) 为准。
+
 ## 1. 目的与范围
 
 本卷描述 `userManageModule` 在基线提交处的 as-built 设计：以 `User.user_attribute` 整数编码为核心的角色体系与权限判定方式、网页端 Session 与小程序端 JWT 双认证通道、微信登录、用户管理（公开注册、个人中心、管理员 CRUD、教师注册审核）、班级管理（班级码、班主任、任课教师与成员），以及科目授权（`Subject.authorized_students`，`User` 侧反向名 `authorized_subjects`）在本模块落地并被其它模块校验的权限边界。
 
 **包含：**
 
-- `userManageModule/` 的模型（TBL-001 ~ TBL-003）、表单、序列化器、装饰器、页面视图（`views.py`、`class_views.py`）、URL 配置（`urls.py`、`api_urls.py`）。
-- 认证相关配置：`IntelligentHomeworkGradingSystem/settings.py` 中的 `AUTH_USER_MODEL`、`LOGIN_URL`、`MIDDLEWARE`、`REST_FRAMEWORK`、`SIMPLE_JWT`、`WECHAT_APPID`/`WECHAT_SECRET` 引用，以及根 `urls.py`、`api/v1/urls.py` 的路由挂载。
+- `userManageModule/` 的模型（TBL-001 ~ TBL-003）、表单、序列化器、装饰器、页面视图（`views/` 包与顶层 `class_views.py` shim）、URL 配置（`urls.py`、`api_urls.py`）。
+- 认证相关配置：`IntelligentHomeworkGradingSystem/settings.py` 中的 `AUTH_USER_MODEL`、`LOGIN_URL`、`MIDDLEWARE`、`REST_FRAMEWORK`、`SIMPLE_JWT`、`WECHAT_APPID`/`WECHAT_SECRET` 引用，以及根 `urls.py`、`apiModule/v1/urls.py` 的路由挂载。
 - 科目授权在题库小程序接口与批改重做接口中的校验点（权限语义归本卷，字段字典归 DOC-04）。
 
 **不包含（Out of Scope）：**
@@ -48,7 +50,7 @@
 
 `userManageModule` 承担三类职责：账号与角色（`User`、登录注册、教师审核、个人中心）、班级组织（`className`、`ClassTeacher`、班级码与成员关系）、以及两套认证入口的边界控制（Session 页面与 JWT 接口）。模块**不注册任何 Django Admin 模型**（`userManageModule/admin.py` 为空），不使用 Django 的 `groups` / `user_permissions` 做业务鉴权，也不存在自定义认证中间件；`MIDDLEWARE` 为 Django 标准的 7 项（`SessionMiddleware`、`CsrfViewMiddleware`、`AuthenticationMiddleware`、`MessageMiddleware` 等）。匿名访问页面时的跳转由视图装饰器（`@login_required` 与模块自定义装饰器）配合 `LOGIN_URL = '/user/login/'` 完成。
 
-模块视图分布在两个文件中：`views.py`（认证、微信登录、个人中心、用户 CRUD、教师审核、小程序用户与班级接口）与 `class_views.py`（网页端班级管理与学生检索 JSON 接口）。两者各自保留了重复的装饰器实现（`admin_required`、`teacher_required`、`student_required` 在多处重新定义，行为不完全一致，见 §4.1 与 §8.2）。
+模块视图现位于 `views/` 包（`auth_views.py`：认证、微信登录、个人中心；`user_views.py`：用户 CRUD、教师审核、小程序用户接口；`class_views.py`：网页端班级管理、学生检索 JSON 与班级接口），顶层 `class_views.py` 仅作 re-export shim；权限装饰器统一来自 `userManageModule/decorators.py`。基线曾在 `views.py` 与 `class_views.py` 各自保留重复的 `admin_required` / `teacher_required` / `student_required` 实现，重构后已删除（见 §4.1 与 §8.2）。
 
 下图给出模块在双通道上的上下文关系：网页端经 `/user/` 页面路由与 Session 装饰器进入视图，小程序端经 `/api/v1/` 接口路由与 JWT 装饰器进入视图，最终落到三张业务表与科目授权 M2M。
 
@@ -72,14 +74,14 @@ flowchart LR
 
 **判定方式（全部以代码核实）：**
 
-1. **比较大小。** `user_attribute >= 3` 视为管理员（`admin_required`、`wx_remove_class_member`、`gradingModule` 查看他人提交、dashboard 数据范围、模板菜单）；`>= 2` 视为教师及以上（`class_views.teacher_required`、`create_class`、`wx_upload_image`、`delete_assignment`、`dkt_app` 页面）；`< 2` 视为非教师；`== 1` 用于精确判断“学生”（`student_required`、题库科目过滤、`wx_redo_problem`、BKT 学生视图）。`user_attribute in [2, 3, 4]` 出现在 `dkt_app/views.py`，语义等价于 `>= 2`。
+1. **比较大小。** `user_attribute >= 3` 视为管理员（`admin_required`、`wx_remove_class_member`、`gradingModule` 查看他人提交、dashboard 数据范围、模板菜单）；`>= 2` 视为教师及以上（`teacher_required`、`wx_upload_image`、`delete_assignment`、`dktModule` 页面；旧未挂载视图 `create_class` 已删除）；`< 2` 视为非教师；`== 1` 用于精确判断“学生”（`student_required`、题库科目过滤、`wx_redo_problem`、BKT 学生视图）。`user_attribute in [2, 3, 4]` 出现在 `dktModule/views/api.py` 与 `views/pages.py`，语义等价于 `>= 2`。
 2. **装饰器。**
    - `userManageModule/decorators.py::jwt_login_required`：小程序端认证装饰器，校验 Bearer 令牌、用户存在性与 `is_active`（详见 §4.2）。
    - `userManageModule/decorators.py::student_required`：Session 版，要求 `user_attribute == 1`，否则 `messages.error` 并 `redirect('dashboard')`。
    - `userManageModule/decorators.py::admin_required`：未登录 `redirect('user:login')`，`< 3` 时 `messages.error` 并 `redirect('question:problem_list')`。
-   - 重复实现：`userManageModule/views.py` 又定义了一份与 `decorators.py` 相同的 `admin_required`；`userManageModule/class_views.py` 定义 `teacher_required`（`< 2` → `dashboard`）、`admin_required`（`< 3` → `dashboard`）与 `student_required`（覆盖文件顶部 `from .decorators import student_required` 的导入）；`questionManageModule/views.py` 的 `admin_required` 未登录时带 `?next=` 跳转、权限不足转 `dashboard`；`gradingModule/views.py` 的 `admin_required` 权限不足转 `question:problem_list`。
+   - 重复实现（基线，已收敛）：基线 `userManageModule/views.py` 又定义了一份与 `decorators.py` 相同的 `admin_required`；`userManageModule/class_views.py` 定义 `teacher_required`（`< 2` → `dashboard`）、`admin_required`（`< 3` → `dashboard`）与 `student_required`（覆盖文件顶部 `from .decorators import student_required` 的导入）；`questionManageModule/views.py` 的 `admin_required` 未登录时带 `?next=` 跳转、权限不足转 `dashboard`；`gradingModule/views.py` 的 `admin_required` 权限不足转 `question:problem_list`。重构后全部删除，仅保留 `userManageModule/decorators.py` 单一实现：`admin_required(view_func=None, *, on_denied='question:problem_list', preserve_next=False, log_denial=False)`，question 管理视图用 `@admin_required(preserve_next=True, on_denied='dashboard')`、grading 管理视图用 `@admin_required(log_denial=True)`、`userManageModule/class_views` 用 `@admin_required(on_denied='dashboard')`、其他默认；`teacher_required`/`student_required` 也只在 `decorators.py` 定义。
 3. **DRF 权限类与 mixin。** 模块内只有一处 DRF 权限配置：`UserProfileUpdateView` 的 `permission_classes = [IsAuthenticated]`。没有基于角色的 DRF permission 类或 mixin；`REST_FRAMEWORK.DEFAULT_AUTHENTICATION_CLASSES` 为 `JWTAuthentication` 与 `SessionAuthentication`，仅对 DRF 视图生效（普通 Django 函数视图不经过 DRF 认证）。
-4. **视图内联校验。** 例如 `wx_remove_class_member`（`user_attribute >= 3` 或班级创建者或班主任）、`create_class`（`< 2` 返回 403，该视图未挂载）、`ClassForm`/`ClassTeacherForm`/`AddStudentToClassForm` 的候选集限制（分别筛选 `user_attribute=2` 或 `=1`）、`model.Meta.limit_choices_to`（`homeroom_teacher`、`ClassTeacher.teacher` 指向 `user_attribute=2`，只约束表单与 Admin 候选，不约束数据库写入）、`search_students_api`（学生只能查到本人；其余已登录角色可查学生）、`my_class_list_view` 按角色返回不同班级集合、`user_edit` 对 `new_attribute == 4` 要求操作者 `user_attribute == 4`。
+4. **视图内联校验。** 例如 `wx_remove_class_member`（`user_attribute >= 3` 或班级创建者或班主任）、`create_class`（`< 2` 返回 403，该视图未挂载且重构后已删除）、`ClassForm`/`ClassTeacherForm`/`AddStudentToClassForm` 的候选集限制（分别筛选 `user_attribute=2` 或 `=1`）、`model.Meta.limit_choices_to`（`homeroom_teacher`、`ClassTeacher.teacher` 指向 `user_attribute=2`，只约束表单与 Admin 候选，不约束数据库写入）、`search_students_api`（学生只能查到本人；其余已登录角色可查学生）、`my_class_list_view` 按角色返回不同班级集合、`user_edit` 对 `new_attribute == 4` 要求操作者 `user_attribute == 4`。
 5. **模板内校验。** `IntelligentHomeworkGradingSystem/templates/backend_sys_base_page.html` 依据 `request.user.user_attribute >= 2` / `>= 3` 展示菜单（教师菜单、管理员菜单、教师审核入口）；`user_edit.html` 在 `request.user.user_attribute >= 3` 时显示“超级管理员”选项（与后端 `== 4` 守卫不一致）。
 6. **状态位。** `is_active` 表示账号是否可用，被登录、JWT 签证与 `jwt_login_required` 检查，同时被复用为教师审核状态；`is_staff` 仅在 `user_edit` 中随 `new_attribute in (3, 4)` 同步，权限判定不依赖它。`groups` / `user_permissions`（M2M-02、M2M-03）由 `AbstractUser` 继承存在但业务代码未使用。
 
@@ -114,7 +116,7 @@ flowchart LR
 **Session 配置与登录跳转。**
 
 - `settings.py` 的 `MIDDLEWARE` 为标准 7 项，无自定义认证/权限中间件；`SessionMiddleware` 维护 `django_session` 会话，`AuthenticationMiddleware` 将会话用户注入 `request.user`，`CsrfViewMiddleware` 对页面表单做 CSRF 校验。
-- `LOGIN_URL = '/user/login/'`。裸 `@login_required`（`class_views.search_students_api`、`class_views.my_class_list_view`、`BKTModule` 页面视图、`dkt_app` 页面视图等）按 `LOGIN_URL` 拼接 `?next=`；显式 `@login_required(login_url='user:login')` 用于 `user_profile` 与 `dashboard`；自定义装饰器 `admin_required` / `teacher_required` / `student_required` 未登录时直接 `redirect('user:login')`（不携带 `next`）。
+- `LOGIN_URL = '/user/login/'`。裸 `@login_required`（`class_views.search_students_api`、`class_views.my_class_list_view`、`bktModule` 页面视图、`dktModule` 页面视图等）按 `LOGIN_URL` 拼接 `?next=`；显式 `@login_required(login_url='user:login')` 用于 `user_profile` 与 `dashboard`；自定义装饰器 `admin_required` / `teacher_required` / `student_required` 未登录时直接 `redirect('user:login')`（不携带 `next`）。
 - 登录视图 `views.login_view`：GET 渲染 `login.html`（包含 CSRF token 与 hidden `next` 字段）；POST 先以 `AuthenticationForm` 校验，再 `authenticate(request, username, password)`，成功后 `login(request, user)` 写入会话并 `redirect(request.GET.get('next') or 'user:user_list')`。失败分支会识别“账号未激活”（检查表单错误中的 `inactive` 文案，或按用户名查 `is_active`）并提示“该账号尚未通过审核”，其余提示用户名或密码错误。
 - 登录成功后的默认落地页 `user:user_list` 受 `admin_required` 保护：非管理员会继续被重定向（`question:problem_list` → `dashboard`，学生再被 `dashboard` 转到 `student_assignments`）。`tests/test_url_convention.py` 只保证 `reverse('user:user_list')` 存在。
 - 注销视图 `views.logout_view`：无登录校验、无 HTTP 方法限制，调用 `logout(request)` 后重定向 `user:login`；基础模板用链接 `{% url 'user:logout' %}` 触发（GET）。
@@ -209,7 +211,7 @@ flowchart TD
 
 ### 4.3 微信登录
 
-入口为 `POST /api/v1/auth/wechat/`（`userManageModule/views.py::wx_login`，`@csrf_exempt`），流程如下：
+入口为 `POST /api/v1/auth/wechat/`（`userManageModule/views/auth_views.py::wx_login`，`@csrf_exempt`），流程如下：
 
 1. 仅接受 POST，其他方法返回 405；解析 `request.body` 的 JSON 取 `code`，JSON 非法或缺 `code` 返回 400。
 2. 使用 `settings.WECHAT_APPID` 与 `settings.WECHAT_SECRET`（均来自 `config.py`）拼接 `https://api.weixin.qq.com/sns/jscode2session` 请求，`requests.get(url)` 同步调用，未设置超时与重试。
@@ -219,13 +221,13 @@ flowchart TD
 
 代码实际路径中**不存在账号绑定流程**：不写入 `unionid`、`session_key`、`wx_nickName`、`wx_avatar`（模型上存在对应字段），不调用微信用户信息接口，也没有把 `openid` 绑定到既有网页账号的接口。同一自然人若先用用户名注册网页账号、再用微信登录，会得到两个独立的 `User` 记录。`wx_login` 本身不检查 `is_active`（若管理员事后禁用该用户，令牌仍会签发，但使用时会由 `jwt_login_required` 返回 401 `code=40104`）。
 
-新用户的 `user_attribute=0` 对小程序功能的影响：`student_required`（`== 1`）不通过，无法加入班级；`create_class` 与 `wx_upload_image` 要求 `>= 2` 会返回 403；题库读取类接口只在 `user_attribute == 1` 时应用科目授权过滤，因此角色 0 会看到全部激活题目（见 §4.6 与 §8.2）。
+新用户的 `user_attribute=0` 对小程序功能的影响：`student_required`（`== 1`）不通过，无法加入班级；`wx_upload_image` 要求 `>= 2` 会返回 403（旧未挂载 `create_class` 也有同样判断，已删除）；题库读取类接口只在 `user_attribute == 1` 时应用科目授权过滤，因此角色 0 会看到全部激活题目（见 §4.6 与 §8.2）。
 
-**头像上传**：`POST /api/v1/users/me/avatar/`（`views.wx_upload_avatar`，`jwt_login_required` + `@csrf_exempt`），multipart 字段 `avatar`（兼容 `file`），经 `file_uploads.save_image` 校验（单文件不超过 5MB，扩展名限 jpg/jpeg/png/gif/webp/bmp），保存到 `avatars/{user_id}/`，以绝对 URL 写入 `User.wx_avatar`，使用 `save(update_fields=['wx_avatar'])`。校验失败由 `ValueError` 转 400。
+**头像上传**：`POST /api/v1/users/me/avatar/`（`views.wx_upload_avatar`，`jwt_login_required` + `@csrf_exempt`），multipart 字段 `avatar`（兼容 `file`），经 `coreModule.uploads.save_image`（根 `file_uploads.py` 为兼容 shim）校验（单文件不超过 5MB，扩展名限 jpg/jpeg/png/gif/webp/bmp），保存到 `avatars/{user_id}/`，以绝对 URL 写入 `User.wx_avatar`，使用 `save(update_fields=['wx_avatar'])`。校验失败由 `ValueError` 转 400。
 
 **BR-03-09**：微信登录必须仅按 `openid` 查找或创建账号，不得信任客户端传入的 `user_id` 或角色字段。
 **BR-03-10**：微信接口返回的 `openid` 是唯一登录凭据；`unionid`、`session_key` 当前不落库，重构如需绑定账号必须新增显式绑定流程与审计。
-**BR-03-11**：头像与图片上传统一使用 `file_uploads.save_image` 的大小与扩展名校验，不得在视图中另行放宽。
+**BR-03-11**：头像与图片上传统一使用 `coreModule.uploads.save_image`（根 `file_uploads.py` 为兼容 shim）的大小与扩展名校验，不得在视图中另行放宽。
 
 ### 4.4 用户管理
 
@@ -280,12 +282,12 @@ flowchart TD
 
 **模型概要（字段字典见 DOC-02 的 TBL-002、TBL-003）。** `className` 的 `name`、`code`（唯一、可空）、`created_by`（`FK User`，`CASCADE`，`related_name='created_classes'`）、`created_at`（`auto_now_add`）、`grade`、`description`、`homeroom_teacher`（`FK User`，`SET_NULL`，`related_name='homeroom_classes'`，`limit_choices_to={'user_attribute': 2}`）；学生成员关系走 `User.class_in`（M2M，M2M-01，反向名 `members`）；任课教师走 `ClassTeacher`（反向名 `teachers`）。`ClassTeacher` 的 `class_obj`（`CASCADE`）、`teacher`（`CASCADE`，`limit_choices_to={'user_attribute': 2}`）、`subject`（`CharField(max_length=50)`，**是字符串不是 `Subject` 外键**）、`created_at`，并带 `unique_together = ('class_obj', 'teacher', 'subject')`。
 
-**班级码生成规则。** `className.save()` 在 `not self.pk and not self.code` 时调用 `generate_unique_code()`：2 位大写字母（从 `A–Z` 剔除 `I`、`O`，减少与数字混淆）+ 2 位数字 + 2 位大写字母，共 6 位，循环查库直到唯一。`ClassForm` 允许管理员/教师手工填写 `code`（`max_length=6`，`clean_code` 校验唯一性但不校验格式），留空则由模型自动生成。`views.py` 另有 `generate_class_code()`（递归实现同样规则），供未挂载视图使用。用户输入班级码在网页与接口两端都做 `strip().upper()`，模板输入框也自动转大写。班级码在班级生命周期内保持不变，可被任意数量的学生反复使用，直到班级被删除。
+**班级码生成规则。** `className.save()` 在 `not self.pk and not self.code` 时调用 `generate_unique_code()`：2 位大写字母（从 `A–Z` 剔除 `I`、`O`，减少与数字混淆）+ 2 位数字 + 2 位大写字母，共 6 位，循环查库直到唯一。`ClassForm` 允许管理员/教师手工填写 `code`（`max_length=6`，`clean_code` 校验唯一性但不校验格式），留空则由模型自动生成。`views.py` 另有 `generate_class_code()`（递归实现同样规则），供未挂载视图使用；重构后 `generate_class_code` 与调用它的 `create_class` 等未路由旧函数已删除，班级码生成仅保留 `className.generate_unique_code()`。用户输入班级码在网页与接口两端都做 `strip().upper()`，模板输入框也自动转大写。班级码在班级生命周期内保持不变，可被任意数量的学生反复使用，直到班级被删除。
 
 **创建。**
 
 - 网页 `GET/POST /user/classes/new/`（`class_views.class_create_view`，`@teacher_required`，要求 `user_attribute >= 2`）：`ClassForm` 字段为 `name`、`code`、`grade`（动态选项：当前年份前 5 年至后 1 年，形如 `2026级`）、`homeroom_teacher`（仅 `user_attribute=2` 的教师）、`description`。`form.save(commit=False)` 后设置 `created_by = request.user` 再保存（空 `code` 由 `className.save()` 生成）。成功重定向 `user:class_list`，而该列表页仅管理员可访问，教师会被继续重定向到 `dashboard`。
-- 小程序风格视图 `views.create_class`（要求 `user_attribute >= 2`，按 `name` `get_or_create`，同名班级已存在时直接加入并复用原班级）当前**未挂载到任何 urlconf**，属于残留代码。
+- 小程序风格视图 `views.create_class`（要求 `user_attribute >= 2`，按 `name` `get_or_create`，同名班级已存在时直接加入并复用原班级）在基线即**未挂载到任何 urlconf**，属于残留代码，重构后已删除。
 
 **编辑。** `GET/POST /user/classes/<int:class_id>/edit/`（`class_views.class_edit_view`，`@admin_required`）复用 `ClassForm`。`class_edit_view` 对已有对象调用 `form.save()`，`className.save()` 只在 `not pk` 时生成班级码，因此把 `code` 清空提交会把空字符串写入该字段（既不自动补码也不报错），后续按班级码加入将无法命中；若第二个班级也被清空，`unique=True` 会触发完整性错误。
 
@@ -391,7 +393,7 @@ flowchart TD
 
 ## 6. 接口
 
-约定：页面路由统一挂在 `/user/`（Session），JSON 接口统一挂在 `/api/v1/`（JWT 或例外列出的 Session）；路由名 snake_case，页面命名空间 `user`，接口命名空间 `user_api`（`api/v1/urls.py` 聚合）。下表为本模块主要接口，完整的请求/响应契约与 `API-*` 编号见 [DOC-08](./08-api-spec.md)，本卷不自行编号。
+约定：页面路由统一挂在 `/user/`（Session），JSON 接口统一挂在 `/api/v1/`（JWT 或例外列出的 Session）；路由名 snake_case，页面命名空间 `user`，接口命名空间 `user_api`（`apiModule/v1/urls.py` 聚合）。下表为本模块主要接口，完整的请求/响应契约与 `API-*` 编号见 [DOC-08](./08-api-spec.md)，本卷不自行编号。
 
 **页面路由（`/user/`，`userManageModule/urls.py`）：**
 
@@ -473,7 +475,7 @@ flowchart TD
 | 注册失败 | 捕获 `Exception`，`messages.error` 回显表单（仍留在注册页） |
 | 教师审核目标不存在或非教师 | `get_object_or_404(User, id=..., user_attribute=2)` 返回 404 页面；重复通过给 info 消息 |
 | 微信接口失败 | 微信返回无 `openid` → 401（含 `errmsg`）；网络/内部异常 → 500；无超时、无重试、无降级登录方式 |
-| 图片/头像上传失败 | `file_uploads.save_image` 抛 `ValueError` → 400（缺文件、超过 5MB、扩展名不支持） |
+| 图片/头像上传失败 | `coreModule.uploads.save_image` 抛 `ValueError` → 400（缺文件、超过 5MB、扩展名不支持） |
 | 班级不存在 / 用户不存在 | 网页视图 `get_object_or_404` → 404；小程序视图手写 JSON 404（`userAddClass`、`quit_class`、`get_class_members`、`wx_remove_class_member`） |
 | `wx_user_list` 目标用户不存在 | `serializeUserInfo` 返回 `JsonResponse` 后被当作数据调用 `.get`，触发异常并落入外层未捕获路径 → 500（应为 404） |
 | 数据库唯一冲突 | `user_edit` 改重名 `username`、并发生成 `uid`/`code`、并发写入 `ClassTeacher` 均未专门捕获，落入通用 `Exception` → 500 或错误回显 |
@@ -489,13 +491,13 @@ flowchart TD
 | --- | --- |
 | 角色不用 Django 权限体系，统一用 `user_attribute`（0–4），判权限就是比大小 | **仍成立**：`models.py` 的 `choices` 与全项目判定均基于整数比较（`>=` / `==`）；未使用 `groups` / `user_permissions`。约束：新增角色只能追加编码，不能改已有含义 |
 | “学生可见题目的边界由 `User.authorized_subjects`（M2M）控制” | **仍成立但表述不准确**：字段定义在 `Subject.authorized_students`，`authorized_subjects` 是 `User` 侧反向名，中间表为 `questionManageModule_subject_authorized_students`（M2M-06），字段字典归 DOC-04 |
-| “详情接口在缓存命中后仍要复查科目权限，不要优化掉” | **仍成立**：`questionManageModule/views.py::wx_get_question_by_id` 在取缓存后仍执行 `authorized_subjects.filter(id=data['subject_id']).exists()`，不通过返回 403 |
+| “详情接口在缓存命中后仍要复查科目权限，不要优化掉” | **仍成立**：`questionManageModule/views/wx_views.py::wx_get_question_by_id` 在取缓存后仍执行 `authorized_subjects.filter(id=data['subject_id']).exists()`，不通过返回 403 |
 | JWT：Access 7 天 / Refresh 15 天，`AUTH_HEADER_TYPES = Bearer`，密钥复用 `SECRET_KEY` | **仍成立**：`SIMPLE_JWT` 四项配置与 `SIGNING_KEY = SECRET_KEY` 一致。补充：`ROTATE_REFRESH_TOKENS=False`，`BLACKLIST_AFTER_ROTATION=True` 因未安装 `token_blacklist` 应用而未生效，refresh 令牌 15 天内不可吊销 |
 | “网页端匿名访问会被 Session 中间件拦到登录页” | **不准确**：`MIDDLEWARE` 为 Django 标准 7 项，无自定义认证中间件；跳转来自 `@login_required`（`LOGIN_URL = '/user/login/'`）与自定义装饰器 `redirect('user:login')` |
-| “小程序接口统一 `wx_` 前缀” | **已过期**：URL 已改为 REST 风格 `/api/v1/...`（`api/v1/urls.py`）；部分视图函数名仍保留 `wx_`（`wx_login`、`wx_user_list`、`wx_user_edit`、`wx_upload_avatar`、`wx_remove_class_member`），但 `userAddClass`、`quit_class`、`get_class_members`、`UserProfileUpdateView` 已无 `wx_` 前缀，不能再以函数名前缀区分入口 |
-| R2：`settings.py` 顶部 `from distutils.cygwinccompiler import CONFIG_H_OK` 未使用且会随 Python 版本失效 | **仍成立**：`IntelligentHomeworkGradingSystem/settings.py` 仍保留该导入 |
+| “小程序接口统一 `wx_` 前缀” | **已过期**：URL 已改为 REST 风格 `/api/v1/...`（`apiModule/v1/urls.py`）；部分视图函数名仍保留 `wx_`（`wx_login`、`wx_user_list`、`wx_user_edit`、`wx_upload_avatar`、`wx_remove_class_member`），但 `userAddClass`、`quit_class`、`get_class_members`、`UserProfileUpdateView` 已无 `wx_` 前缀，不能再以函数名前缀区分入口 |
+| R2：`settings.py` 顶部 `from distutils.cygwinccompiler import CONFIG_H_OK` 未使用且会随 Python 版本失效 | **已修复（重构后）**：`IntelligentHomeworkGradingSystem/settings.py` 已移除该 `distutils` 导入；`deploy.py` 按 3.10/3.11 口径校验 Python 版本 |
 | R3：密钥与配置管理脆弱，`SECRET_KEY` 硬编码，`DEBUG=True` | **部分修复**：`SECRET_KEY` 改为 `DJANGO_SECRET_KEY` 环境变量 → `config.SECRET_KEY` → 开发兜底值；`DEBUG` 由 `DJANGO_DEBUG` 控制；`ALLOWED_HOSTS` 支持环境变量覆盖。但 `config.py` 仍承载数据库口令、`WECHAT_SECRET`、`OPENROUTER_API_KEY`，且 `CSRF_TRUSTED_ORIGINS`、`SERVER_BASE_URL` 仍硬编码公网地址 |
-| R8：测试覆盖极低，仅四个 app 有 `tests.py` | **仍成立**：本模块 `userManageModule/tests.py` 覆盖模型、表单、部分管理页与 `search_students_api`；`tests/` 新增了越权（提交归属）、迁移健康度、URL 规范与缓存契约测试；但没有覆盖 `jwt_login_required` 各错误码、`wx_login`、教师审核流程、`wx_user_edit` 归属校验与角色矩阵 |
+| R8：测试覆盖极低，仅四个 app 有 `tests.py` | **仍成立（部分缓解）**：本模块 `userManageModule/tests.py` 16 个测试方法，覆盖模型、表单、部分管理页与 `search_students_api`；重构后根目录 `tests/` 共 7 个测试模块（`test_url_convention`、`test_authorization`、`test_migrations`、`test_p1_hardening`、`test_module_naming`、`test_architecture`、`test_decorators`，共 57 个方法，前者新增越权/迁移/URL/缓存契约，后者新增命名/架构/装饰器守护）；但仍未覆盖 `jwt_login_required` 各错误码、`wx_login`、教师审核流程、`wx_user_edit` 归属校验与角色矩阵 |
 | R10：URL 命名四套体系并存，规范化“待执行” | **已修复（本基线）**：页面在 `/user/`、接口在 `/api/v1/`，路由名 snake_case、尾斜杠齐全，`tests/test_url_convention.py` 强制守护；`docs/URL_SPEC.md` 顶部“待执行”标注与 `PROJECT_MEMORY.md` 的“待执行”描述均已过期 |
 | R5：布隆过滤器是进程内状态（跨卷提示） | **已过期**：`questionManageModule/cache_utils.py` 已改用 Redis SET `question:active_ids`，不再使用 `pybloom_live` |
 
@@ -513,8 +515,8 @@ flowchart TD
 10. **`ClassTeacher` 判重与 `unique_together` 不一致（中低）。** `class_add_teacher_view` 按 `(class_obj, teacher)` 判重，无法为同一教师添加第二门科目，而数据库约束允许 `(class_obj, teacher, subject)` 多条；`subject` 是自由文本，不关联 `Subject` 表；并发写入未捕获 `IntegrityError`。
 11. **`my_class_list_view` JSON 分支与 HTML 分支不一致（低）。** `Accept: application/json` 时，学生（`user_attribute == 1`）与角色 0 得到空列表，而 HTML 页面展示 `class_in`；`class_create_view` 成功后重定向到仅管理员可访问的 `user:class_list`，教师会被继续重定向。
 12. **班级删除非原子且成员清理不可逆（低）。** `members.clear()` 与 `class_obj.delete()` 分两步，`confirm_unlink=yes` 一旦提交即解除全部成员关系；`class_remove_student_view` 未校验目标用户角色。
-13. **装饰器重复定义、行为不一致（低）。** `admin_required` 共 5 处定义（`decorators.py`、`views.py`、`class_views.py`、`questionManageModule/views.py`、`gradingModule/views.py`），权限不足时的重定向目标在 `question:problem_list` 与 `dashboard` 之间摇摆；`student_required` 也有两份，`class_views.py` 在导入同名函数后又本地重定义覆盖；`jwt_login_required` 与其它接口的响应结构（`{code, error, message}` 对比 `{success: false, error}`）不统一。
-14. **残留代码（低）。** `views.create_class`、`views.class_detail`、`views.class_add` 未挂载且存在缺陷（缺少 `created_by`、未捕获 `DoesNotExist`）；`userManageModule/templates/class_add.html` 与部分旧表单分支仍保留。
+13. **装饰器重复定义、行为不一致（重构后已收敛）**：基线 `admin_required` 共 5 处定义（`decorators.py`、`views.py`、`class_views.py`、`questionManageModule/views.py`、`gradingModule/views.py`），权限不足时的重定向目标在 `question:problem_list` 与 `dashboard` 之间摇摆；`student_required` 也有两份，`class_views.py` 在导入同名函数后又本地重定义覆盖。重构后统一到 `userManageModule/decorators.py`（通过 `on_denied`、`preserve_next`、`log_denial` 参数保持各模块既有行为，见 §4.1），`tests/test_decorators.py` 与 `tests/test_architecture.py` 守护；`jwt_login_required` 与其它接口的响应结构（`{code, error, message}` 对比 `{success: false, error}`）不统一仍成立。
+14. **残留代码（重构后已清理）**：`views.create_class`、`views.class_detail`、`views.class_add` 未挂载且存在缺陷（缺少 `created_by`、未捕获 `DoesNotExist`），重构后已删除；`userManageModule/templates/class_add.html` 与部分旧表单分支仍保留。
 15. **`uid` / `code` 生成并发风险与 `update_fields` 缺口（低）。** 生成逻辑是“查库-循环”而非数据库重试；`save(update_fields=[...])` 不会写回新生成的 `uid`（历史用户可能长期保持 `uid` 为空）。
 16. **角色与显示文案不一致（低）。** 模型 `choices` 为“未定义 / 老师”，`user_list` 筛选为“访客 / 教师”，`user_profile.html` 对非 1/2/3/4 的角色显示为“学生”；`phone` 字段带占位默认值，`user_edit` 允许把 `username` 改为已存在值且未捕获唯一冲突。
 17. **安全配置遗留（低）。** `WECHAT_SECRET` 等仍从 `config.py` 读取（克隆仓库缺文件即启动失败）；微信 `jscode2session` 调用无超时；接口层大量 `@csrf_exempt`（依赖 JWT 而非 CSRF）；`/api/v1/users/me/` 依赖 Session + CSRF 的页面调用方式与 Bearer 客户端约定混用。
@@ -547,16 +549,16 @@ flowchart TD
   - M2M-01 `userManageModule_user_class_in`、M2M-06 `questionManageModule_subject_authorized_students`（见 DOC-00 5.2 节与 DOC-02 附录）
 - 代码目录与文件：
   - `userManageModule/models.py`、`forms.py`、`serializers.py`、`decorators.py`
-  - `userManageModule/views.py`、`class_views.py`
+  - `userManageModule/views/` 包（`auth_views.py`、`user_views.py`、`class_views.py`）与顶层 `class_views.py`（兼容 shim）
   - `userManageModule/urls.py`、`api_urls.py`、`admin.py`
   - `userManageModule/templates/`、`userManageModule/tests.py`
   - `userManageModule/migrations/`（含 `0016_user_uid.py`）
   - `IntelligentHomeworkGradingSystem/settings.py`、`urls.py`
-  - `api/v1/urls.py`
-  - `questionManageModule/models.py`、`views.py`、`cache_utils.py`、`api_urls.py`
-  - `gradingModule/views.py`、`assignmentAndClassModule/views.py`、`BKTModule/views.py`、`dkt_app/views.py`
-  - `file_uploads.py`
-  - `tests/test_authorization.py`、`tests/test_migrations.py`、`tests/test_p1_hardening.py`、`tests/test_url_convention.py`
+  - `apiModule/v1/urls.py`
+  - `questionManageModule/models.py`、`views/` 包、`cache_utils.py`、`api_urls.py`
+  - `gradingModule/views/`、`assignmentAndClassModule/views/`、`bktModule/views/`、`dktModule/views/` 包
+  - `coreModule/uploads.py`（`save_image`；根 `file_uploads.py` 为兼容 shim）
+  - `tests/test_authorization.py`、`tests/test_migrations.py`、`tests/test_p1_hardening.py`、`tests/test_url_convention.py`、`tests/test_module_naming.py`、`tests/test_architecture.py`、`tests/test_decorators.py`
 
 ## 10. 修订记录
 

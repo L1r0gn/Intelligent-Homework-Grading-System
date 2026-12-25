@@ -15,7 +15,7 @@
 
 本规范是 `docs/design/` 下所有设计文档的统一格式与写作约束，用于支撑项目重构、代码评审与人员交接。
 
-- 本套文档描述的是基线提交处的 **as-built 现状设计**（代码实际行为），不是目标态规划。
+- 本套文档描述的是基线提交处的 **as-built 现状设计**（代码实际行为），不是目标态规划。模块化重构后的目标结构、命名规范与兼容约定另见 [DOC-10](./10-modularization.md)。
 - URL 规范化规划与实施记录见 `docs/URL_SPEC.md`（当前路由以代码为准，已基本按该规划落地）；未落地的规划只作为“演进方向”引用，不写入正文的现状结论。
 - 代码与文档不一致时，**以代码为准**，并将差异登记到 `docs/design/99-doc-code-diff.md`。
 - 旧文档（根目录 `database_models.md`、`api_structure.md`、`project_structure.md`，以及 `questionManageModule/info.md`、`BKTModule/README.md`、`dkt_app/BUGFIX_REPORT.md`、`dkt_app/templates/dkt_app/README.md`、`todo.md`）已过时或与本套文档重复，本次整理中移除，本套文档为唯一权威来源。
@@ -34,6 +34,7 @@
 | DOC-06 | `06-bkt.md` | 贝叶斯知识追踪：参数、状态更新、学习轨迹、班级分析 | `docs/vol-06-bkt` |
 | DOC-07 | `07-dkt-and-recommendation.md` | GRU 深度知识追踪：网络结构、训练、推理、题目推荐 | `docs/vol-07-dkt-and-recommendation` |
 | DOC-08 | `08-api-spec.md` | 接口约定、认证、响应与错误、全量路由清单（含 `API-*` 编号） | `docs/vol-08-api-spec` |
+| DOC-10 | `10-modularization.md` | 模块化重构：目标结构、命名规范、目录改名映射、共享内核与兼容 shim（重构新增，非 v1.0 基线卷） | 重构分支 |
 | 附录 | `99-doc-code-diff.md` | 文档与代码差异清单（交叉校对记录） | `docs/design` |
 
 ## 3. 每篇文档的统一骨架
@@ -54,7 +55,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 
 ## 4. 编号规则
 
-- **文档**：`DOC-00` ~ `DOC-08`，固定，不得改号。
+- **文档**：`DOC-00` ~ `DOC-08`，固定，不得改号；模块化重构记录新增 `DOC-10`（`10-modularization.md`），不属于 v1.0 基线八卷。
 - **数据表**：`TBL-001` ~ `TBL-021`，冻结，见第 5 节；重构期不新增编号。
 - **中间表**：`M2M-01` ~ `M2M-06`，见 5.2 节。
 - **接口**：由 DOC-08 统一分配 `API-<域>-<三位序号>`；域代码：`AUTH` / `USR` / `CLS` / `QST` / `ASN` / `GRD` / `BKT` / `DKT` / `SYS`。其它卷引用接口只写 `METHOD /path/`，不自行编 `API-*` 编号。
@@ -93,7 +94,8 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 
 - 表名必须与 Django 模型 / 迁移一致；未显式 `db_table` 的按 `<app_label>_<model_name 小写>` 生成。
 - `User` 的实际表名是 `userManageModule_user`（`AUTH_USER_MODEL = 'userManageModule.User'`）；旧文档中的 `auth_user` 是错误写法，禁止沿用。
-- `MigrationHistory` 在 `BKTModule/models.py` 与 `BKTModule/migration_models.py` 各定义了一次，映射同一张表 `bkt_migration_history`；以 `models.py` 中的注册模型为准，差异见 DOC-06 与差异清单。
+- `MigrationHistory` 基线在 `bktModule/models.py` 与 `bktModule/migration_models.py` 各定义了一次，映射同一张表 `bkt_migration_history`；以 `models.py` 中的注册模型为准（重构后 `migration_models.py` 已删除，现仅 `models.py` 一处定义），历史差异见 DOC-06 与差异清单。
+- 表中「App」列填 Django App 标识：TBL-017 ~ TBL-021 的 `BKTModule` 是 `bktModule` App 保留的历史 `app_label`（目录与 `name` 为 `bktModule`，见 [DOC-10](./10-modularization.md)）；其余模块的目录名与 `app_label` 同名。
 - DOC-02 中每张表的小节标题固定写成 `### TBL-xxx ModelName`（例如 `### TBL-016 Submission`），以便其它卷使用锚点链接，例如 `[TBL-016](./02-data-model.md#tbl-016-submission)`（占位写法 `#tbl-xxx-modelname` 仅为格式示例）。
 
 ### 5.2 自动生成的中间表（M2M）
@@ -135,7 +137,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 | 学习轨迹 | `LearningTrace` | 学生 × 知识点的每次答题结果记录 |
 | BKT 状态 | `BKTStudentState` | 学生 × 知识点的实时掌握概率与统计 |
 | 班级 BKT 分析 | `BKTClassAnalytics` | 按 `class_identifier` + `class_type` 聚合的班级统计 |
-| 深度知识追踪 | DKT（Deep Knowledge Tracing） | `dkt_app` 中基于 GRU 的序列模型 |
+| 深度知识追踪 | DKT（Deep Knowledge Tracing） | `dktModule` 中基于 GRU 的序列模型 |
 | 视觉大模型 | VLM | 阿里云百炼（DashScope 兼容模式）的视觉模型，经 OpenAI SDK 调用 |
 | 认证通道 | Session / JWT | 网页端 Session；小程序端 JWT（`Authorization: Bearer <token>`） |
 | 异步任务 | Celery | broker 与结果/调度使用 Redis（端口 6380，`db0`），缓存使用 Redis `db1` |
@@ -173,6 +175,8 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 - 文档状态取值：`草案` → `评审中` → `定稿`。本套初始为 `定稿`（v1.0 重构基线）；后续修订版本号加 `0.1` 并在每篇的修订记录中补行。
 
 ## 10. 旧文档清理清单
+
+> 下表路径为清理时的旧路径（当时尚未按 DOC-10 更名），保留作历史记录。
 
 | 已移除文档 | 原因 | 替代文档 |
 | --- | --- | --- |

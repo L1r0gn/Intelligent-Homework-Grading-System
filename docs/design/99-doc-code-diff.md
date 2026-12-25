@@ -11,6 +11,9 @@
 
 ---
 
+> **模块化重构状态（2026-12-25）**：业务模块目录已按 [DOC-10](./10-modularization.md) 更名并分层（`BKTModule/` → `bktModule/`、`dkt_app/` → `dktModule/`、`api/` → `apiModule/`，新增共享内核 `coreModule/`；`bktModule` 的 AppConfig `label` 保留历史值 `BKTModule`，DKT 页面命名空间改为 `dkt`）。本清单中涉及旧路径的历史记录**原样保留**（用于对照当时的文档与代码差异），现状以代码与 [DOC-10](./10-modularization.md) 为准。
+> 读法：下表「现状」列与第 3 节均为基线（`d315997`）静态核对结论；直接受本次重构影响的条目已就地附加「重构后：…」短注，未加注的历史条目仅作当时差异记录。
+
 ## 1. 说明
 
 本文件是 `docs/design/` 八卷设计文档交叉校对时形成的差异记录，供重构时查阅。
@@ -24,7 +27,7 @@
 
 | 来源 | 旧说法 | 现状（以代码为准） | 对应文档 |
 | --- | --- | --- | --- |
-| `database_models.md` | 共 18 个 Django ORM 模型 | 共 21 个业务 ORM 模型（userManageModule 3、questionManageModule 10、assignmentAndClassModule 2、gradingModule 1、BKTModule 5）；`dkt_app/models.py` 中 2 个类为 PyTorch `nn.Module`，不是数据表 | DOC-00、DOC-02 |
+| `database_models.md` | 共 18 个 Django ORM 模型 | 共 21 个业务 ORM 模型（userManageModule 3、questionManageModule 10、assignmentAndClassModule 2、gradingModule 1、BKTModule 5）；`dkt_app/models.py` 中 2 个类为 PyTorch `nn.Module`，不是数据表（重构后：`bktModule` 路径，`dktModule/ml/network.py`；模型数与表名不变） | DOC-00、DOC-02 |
 | `database_models.md` | `User` 表名为 `auth_user` | 实际表名 `userManageModule_user`（`AUTH_USER_MODEL = 'userManageModule.User'`，无自定义 `db_table`） | DOC-02 |
 | `database_models.md` | `ScoringPoint` 有 `problem` 外键、`ordering = ['problem', 'order']` | 当前无 `problem` 字段，`ordering = ['order']`（迁移 0004 / 0014） | DOC-02 |
 | `database_models.md` | `BKTClassAnalytics` 唯一约束为 `(class_identifier, knowledge_point)` | 迁移 0002 起为 `(class_identifier, class_type, knowledge_point)` | DOC-02 |
@@ -42,18 +45,18 @@
 | `docs/PROJECT_MEMORY.md` §2.2 | “网页端匿名访问会被 Session 中间件拦到登录页” | 实际没有该自定义中间件，匿名跳转来自 `@login_required` + `LOGIN_URL` 及自定义装饰器 | DOC-03 |
 | `docs/PROJECT_MEMORY.md` §2.3 | 批改把图片 URL 拼为 `/grading/submission-image/<id>/`；教师 `custom_prompt` 拼入 prompt | 实际图片 URL 为 `{SERVER_BASE_URL}/api/v1/submissions/<id>/image/`，非公网时自动改用 Base64 回退；`custom_prompt_section` 已构造但未进入最终提示词，实际未生效 | DOC-05 |
 | `docs/PROJECT_MEMORY.md` §2.5、R5、R6 | 进程内 `pybloom_live` 布隆过滤器；`data.pop('subject_id')` 污染缓存 | 提交 `5963e1e` 已改为 Redis SET `question:active_ids`（`rebuild_question_index`，无 `rebuild_question_bloom`）；`pop` 已改为字典推导剔除（R6 已修复，有回归测试） | DOC-04 |
-| `docs/PROJECT_MEMORY.md` §2.x（题目推荐归属） | 题目推荐归 `recommendation_utils` | 实际选题算法在 `questionManageModule/views.py::wx_question_detail_random`；`recommendation_utils` 只提供掌握度概率推理 | DOC-07 |
+| `docs/PROJECT_MEMORY.md` §2.x（题目推荐归属） | 题目推荐归 `recommendation_utils` | 实际选题算法在 `questionManageModule/views.py::wx_question_detail_random`；`recommendation_utils` 只提供掌握度概率推理（重构后：选题在 `questionManageModule/services/random_question_service.py`，推理在 `dktModule/services/recommendation.py`，旧路径保留 shim） | DOC-07 |
 | `docs/PROJECT_MEMORY.md` R1 | `requirements.txt` UTF-16 损坏、末行拼接 | 已修复为 UTF-8，且末尾包含 `numpy==2.2.6`、`torch==2.14.1`；但两个历史快照 `requirements_py3.10.txt` / `requirements_py3.8.txt` 仍缺这两项，`README.md` 的“缺 torch / numpy”说明也已过期 | DOC-01 |
-| `docs/PROJECT_MEMORY.md` R2 | `settings.py` distutils 与 `gradingModule/views.py` audioop 无用导入 | 部分修复：`gradingModule/views.py` 的 `audioop` 已移除，`settings.py` 的 `distutils.cygwinccompiler` 导入仍在 | DOC-01、DOC-03 |
+| `docs/PROJECT_MEMORY.md` R2 | `settings.py` distutils 与 `gradingModule/views.py` audioop 无用导入 | 部分修复：`gradingModule/views.py` 的 `audioop` 已移除，`settings.py` 的 `distutils.cygwinccompiler` 导入仍在（重构后：`settings.py` 已移除该 `distutils` 导入，R2 已修复） | DOC-01、DOC-03 |
 | `docs/PROJECT_MEMORY.md` R3 | `config.py` 明文、`SECRET_KEY` 硬编码、`DEBUG=True` | 部分缓解：已有 `config.example.py`，`SECRET_KEY`/`DEBUG`/`ALLOWED_HOSTS` 可经环境变量配置；`config.py` 仍是明文，`ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` 仍含公网地址与通配子域 | DOC-01 |
 | `docs/PROJECT_MEMORY.md` R4 | 三个 requirements 都没有 torch / numpy | 部分过期：仅 `requirements.txt` 已声明 `numpy==2.2.6`、`torch==2.14.1`；两个历史快照仍缺；`torch.load` 的 `weights_only` 兼容问题代码未显式处理 | DOC-01、DOC-07 |
 | `docs/PROJECT_MEMORY.md` R7 | Base64 回退已实现但未启用 | 现已自动启用：`gradingModule/tasks.py::build_image_payload` 根据服务端可达性选择 URL 或 Base64 | DOC-05 |
-| `docs/PROJECT_MEMORY.md` R8 | `questionManageModule`、`BKTModule` 零测试 | 部分缓解：根 `tests/` 已有 4 个测试模块（28 个测试）覆盖缓存退化、详情契约、越权、迁移等；`questionManageModule`、`BKTModule` 包内仍无测试，批改状态机与 BKT 更新无回归测试 | DOC-01 |
+| `docs/PROJECT_MEMORY.md` R8 | `questionManageModule`、`BKTModule` 零测试 | 部分缓解：根 `tests/` 已有 4 个测试模块（28 个测试）覆盖缓存退化、详情契约、越权、迁移等；`questionManageModule`、`BKTModule` 包内仍无测试，批改状态机与 BKT 更新无回归测试（重构后：`tests/` 共 7 个模块 57 个方法，新增命名/架构/装饰器守护；`userManageModule/tests.py` 16 个；上述业务模块仍无行为回归测试） | DOC-01 |
 | `docs/PROJECT_MEMORY.md` R9 | 日志仅 console handler | 已增加 `RotatingFileHandler`；Windows Celery `--pool=solo` 等其余约束仍成立 | DOC-01 |
 | `docs/PROJECT_MEMORY.md` R10 | URL 四套命名体系待规范化 | 已落地：当前业务路由 96 条（页面 54 + `/api/v1/` 42），0 处 `key=value` 路径参数、0 处缺尾斜杠、每个 App 有 `app_name`；由 `tests/test_url_convention.py` 守护 | DOC-01、DOC-08 |
 | `docs/PROJECT_MEMORY.md` 附：文档索引 | 指向根目录三份旧文档与模块 README | 本次整理中旧文档已移除，索引改为 `docs/design/` | DOC-00、README |
 | `docs/URL_SPEC.md` 顶部状态 | “状态：待执行” | 已实施（2026-10-31 分支 `refactor/url-normalization`，见该文档第 9 节）；其审计的 101 条与现状 96 条存在差异，且第 9 节记录的 89 条也少于现状（新增 7 条），以 DOC-08 为准 | DOC-08 |
-| `docs/URL_SPEC.md` / `README.md` 依赖说明 | `pybloom-live`、`gunicorn` 未声明等描述混杂 | `requirements.txt` 已不含 `pybloom-live`，未声明 `gunicorn`；`deploy.py::REQUIRED_MODULES` 仍检查 `pybloom_live`，新环境自检会误报 | DOC-01、DOC-04 |
+| `docs/URL_SPEC.md` / `README.md` 依赖说明 | `pybloom-live`、`gunicorn` 未声明等描述混杂 | `requirements.txt` 已不含 `pybloom-live`，未声明 `gunicorn`；`deploy.py::REQUIRED_MODULES` 仍检查 `pybloom_live`，新环境自检会误报（重构后：`deploy.py` 已移除 `pybloom_live` 检查并改查 `numpy`/`torch`；README 已同步） | DOC-01、DOC-04 |
 
 ## 3. 代码中新发现的问题与风险
 
@@ -63,15 +66,15 @@
 
 | 级别 | 问题 | 位置 / 说明 |
 | --- | --- | --- |
-| 高 | `deploy.py` 的 `REQUIRED_MODULES` 仍要求 `pybloom_live`，而代码与 `requirements.txt` 已弃用该包 | `deploy.py::REQUIRED_MODULES`；新环境 `deploy.py check` 会误报缺依赖 |
+| 高 | `deploy.py` 的 `REQUIRED_MODULES` 仍要求 `pybloom_live`，而代码与 `requirements.txt` 已弃用该包 | `deploy.py::REQUIRED_MODULES`；新环境 `deploy.py check` 会误报缺依赖（重构后：已移除 `pybloom_live` 检查，改为包含 `numpy`/`torch`，该问题已修复） |
 | 中 | `gunicorn` 未在 `requirements.txt` 声明 | `deploy.py prod` 运行时才检查，新环境可能失败 |
 | 中 | `requirements_py3.10.txt` / `requirements_py3.8.txt` 与 `requirements.txt` 不一致 | 历史快照缺 `numpy` / `torch`；README 与启动脚本说明仍未同步 |
-| 中 | 无鉴权端点较多 | `/api/v1/submissions/<id>/image/`、`/api/v1/learning-events/`、`/bkt/learning-events/`、`/api/v1/students/<id>/mastery/`、`dkt_app` 的 `get_student_mastery_view` 均无认证装饰器（详见 DOC-03、DOC-05、DOC-07、DOC-08） |
+| 中 | 无鉴权端点较多 | `/api/v1/submissions/<id>/image/`、`/api/v1/learning-events/`、`/bkt/learning-events/`、`/api/v1/students/<id>/mastery/`、`dkt_app` 的 `get_student_mastery_view` 均无认证装饰器（详见 DOC-03、DOC-05、DOC-07、DOC-08）（重构后：路径改为 `dktModule/views/api.py`、`bktModule/views/{pages,api}.py`、`gradingModule/views/media.py`，无鉴权行为未变） |
 | 中 | 批改任务幂等保护缺失 | 重批 / 批次重批 / Celery 重投会重复写 `LearningTrace`、重复更新 BKT 状态（DOC-05、DOC-06） |
-| 中 | `admin_required` 在 5 个文件中重复定义，跳转行为不一致 | 建议收敛为公共装饰器 |
-| 低 | Celery app 在 `IntelligentHomeworkGradingSystem/celery.py` 与 `__init__.py` 重复创建 | 可能产生双实例告警 |
-| 低 | 项目 `views.py` 导入时调用 `logging.basicConfig`，与 `settings.py` 的轮转日志配置双写 | 日志输出重复 |
-| 低 | `gradingModule/skill.py` 与 `skills.py` 内容重复；`BKTModule/migration_models.py` 为未导入的死代码 | 清理重复与死代码 |
+| 中 | `admin_required` 在 5 个文件中重复定义，跳转行为不一致 | 建议收敛为公共装饰器（重构后：已收敛至 `userManageModule/decorators.py`，参数 `on_denied`/`preserve_next`/`log_denial` 保持各模块既有行为，`tests/test_decorators.py`/`test_architecture.py` 守护） |
+| 低 | Celery app 在 `IntelligentHomeworkGradingSystem/celery.py` 与 `__init__.py` 重复创建 | 可能产生双实例告警（重构后：`__init__.py` 仅 `from .celery import app as celery_app`，不再重复创建） |
+| 低 | 项目 `views.py` 导入时调用 `logging.basicConfig`，与 `settings.py` 的轮转日志配置双写 | 日志输出重复（重构后：`basicConfig` 已删除） |
+| 低 | `gradingModule/skill.py` 与 `skills.py` 内容重复；`BKTModule/migration_models.py` 为未导入的死代码 | 清理重复与死代码（重构后：`skill.py`、`migration_models.py`（现 `bktModule/migration_models.py`）均已删除，`skills.py` 保留为 `services/ai/prompts.py` 的 shim） |
 | 低 | `BKTModule` 迁移 0002 头注由 Django 6.0.6 生成，项目锁定 4.2.21 | 仅注记不一致，迁移已入库需保留 |
 | 待定 | 时间契约：部分 JSON 直接把 aware UTC 时间 `strftime`，`LANGUAGE_CODE = 'en-us'` | 是否统一转为 `Asia/Shanghai` 需在重构时定口径 |
 
@@ -116,7 +119,7 @@
 | 中 | 提交缺少 deadline、班级归属、科目、题目归属校验；`userId` 不可信（按登录态取值除外需核实） | 提交接口需补校验 |
 | 中 | `@transaction.atomic` 被视图内部 `try/except` 捕获后返回 `Response`，导致部分提交 | 事务边界失效 |
 | 中 | 重批 / 批量重批无幂等保护、不清 `feedback`；掌握度重算不叠加（正确），但 BKT 重复写轨迹并累加状态 | 见 DOC-05、DOC-06 |
-| 中 | `submission_detail.html` 引用模型中不存在的字段；`serializers.py` 字段过期且未被引用 | 模板与序列化器清理 |
+| 中 | `submission_detail.html` 引用模型中不存在的字段；`serializers.py` 字段过期且未被引用 | 模板与序列化器清理（重构后：`gradingModule/serializers.py` 与 `assignmentAndClassModule/serializers.py` 已删除；模板字段问题未改） |
 | 中 | AI 分数与掌握度 `ratio` 未做范围校验；`Submission.status` 从不写入 `COMPILE_ERROR` | 失败统一落 `RUNTIME_ERROR` |
 | 待定 | `custom_prompt` 未进入最终 VLM 请求（`custom_prompt_section` 构造后被注释/未使用） | 是回归还是有意停用需确认 |
 | 待定 | deadline 是否应由服务端强制；AI 分数是否裁剪到 `[0, points]`；选择题未作答早退是否预期 | 业务规则待定 |
@@ -131,7 +134,7 @@
 | 中 | `initialize_student_state` 每次事件全量重放历史（O(n)）；`train_parameters_from_history` 无事务，单知识点异常即中断，且无满足条件时仍写 `SUCCESS` / 0 条记录 | 性能与事务问题 |
 | 低 | 答对分支分母为 0 的兜底分支会把 `p_T` 应用两次；遗忘衰减按事件次数而非时间（注释与实现不符）；`estimate_parameters` 为正确率启发式而非 EM | 算法实现细节，重构时明确 |
 | 低 | `LearningTrace.attempt_time` 为 `auto_now_add=True`，`migrate_existing_submissions` 传入的 `submitted_time` 会被覆盖；该函数重复执行会产生重复轨迹 | 数据迁移脚本问题 |
-| 低 | `BKTModule/migration_models.py` 与 `models.py` 重复定义 `MigrationHistory`（同表 `bkt_migration_history`），前者未被注册 | 若被 import 会重复注册模型；建议删除或重导出 |
+| 低 | `BKTModule/migration_models.py` 与 `models.py` 重复定义 `MigrationHistory`（同表 `bkt_migration_history`），前者未被注册 | 若被 import 会重复注册模型；建议删除或重导出（重构后：`bktModule/migration_models.py` 已删除，现仅 `models.py` 定义） |
 
 ### 3.6 DKT 与题目推荐（DOC-07）
 
@@ -151,7 +154,7 @@
 | --- | --- | --- |
 | 中 | `/api/v1/users/` 实为 Session 管理员 HTML 表单 `user_add`；`/api/v1/students/search/`、`/api/v1/subjects/`、`/api/v1/problem-types/` 为 Session-only | 与 `/api/v1/` 全部为 JSON 接口的直觉不符，需在重构时统一 |
 | 中 | `classes/<str:class_id>/analytics/` 使用 `str` 转换器但按整型主键查询 | 传入非数字字符串会 500 |
-| 低 | `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言”，`tests/test_url_convention.py` 实际 8 个测试方法 | 注释过期 |
+| 低 | `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言”，`tests/test_url_convention.py` 实际 8 个测试方法 | 注释过期（重构后：CI 已取消 paths 过滤并改为先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除） |
 | 低 | 响应格式不统一（DRF token、`{success,...}`、`{data}`、裸对象/数组、`{results}`、`{error}`、纯文本、二进制、HTML/302 并存） | 重构时应确定统一响应信封 |
 
 ## 4. 待确认的决策点

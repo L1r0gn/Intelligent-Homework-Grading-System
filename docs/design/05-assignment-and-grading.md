@@ -11,6 +11,8 @@
 
 ---
 
+> **模块化重构同步（DOC-10）**：`assignmentAndClassModule` 已拆分为 `views/` 包（`api_student.py`、`api_teacher.py`、`pages.py`）、`services/assignment_service.py` 与 `selectors.py`；`serializers.py` 已删除，原 `problem_meta_data` 亦已迁出（现由 `questionManageModule/views/meta_views.py` 提供并由该模块 `api_urls.py` 路由）。`gradingModule` 已拆分为 `views/` 包（`pages.py`、`api.py`、`media.py`）、`services/`（`grading_pipeline.py`、`ai/`、`mastery_service.py`、`regrade_service.py`、`submission_service.py`）；`tasks.py` 变薄（Celery 入口 `process_and_grade_submission`，并 re-export `_run_grading`、`build_image_payload`、`is_publicly_reachable`、`encode_image_to_base64`、`grade_submission_with_ai`）；`skill.py`、`serializers.py` 已删除，`skills.py` 与 `analysis_logic.py` 保留为兼容 shim（实现分别在 `services/ai/prompts.py` 与 `services/mastery_service.py`）；对 BKT/MasteryService 的降级改为 `services/grading_pipeline.py` 函数内惰性导入（语义不变）。`admin_required` 统一来自 `userManageModule/decorators.py`，grading 管理视图使用 `@admin_required(log_denial=True)`。本卷中 `X/views.py::func` 均指 `X/views/` 包内同名函数；`settings.py` 的 `distutils` 导入已移除。现状以当前代码与 [DOC-10](./10-modularization.md) 为准。
+
 ## 1. 目的与范围
 
 本篇描述 `assignmentAndClassModule` 与 `gradingModule` 的 as-built 设计：作业发布、学生作业状态、做题提交、Celery 异步批改（阿里云百炼视觉大模型）以及批改结果向掌握度与知识追踪的联动，为重构、评审与交接提供唯一权威说明。
@@ -49,7 +51,7 @@
 | 自定义评分提示词 | `Assignment.custom_prompt` | 教师按作业配置的评分提示词 |
 | 视觉大模型 | VLM | 阿里云百炼（DashScope 兼容模式）视觉模型，经 OpenAI SDK 调用 |
 | 图片入参 | `build_image_payload` | 决定把提交图片以 URL 还是 Base64 data URL 交给模型 |
-| 掌握度 | `MasteryService` / `StudentMastery` | `gradingModule/analysis_logic.py` 中的掌握度计算服务与 1–5 分制记录 |
+| 掌握度 | `MasteryService` / `StudentMastery` | `gradingModule/services/mastery_service.py` 中的掌握度计算服务（`analysis_logic.py` 为兼容 shim）与 1–5 分制记录 |
 | 学习轨迹 | `LearningTrace` | BKT 每次答题结果记录，由 `BKTService.process_learning_event` 写入 |
 | BKT 状态 | `BKTStudentState` | 学生 × 知识点的实时掌握概率与统计 |
 | 传统作业 | 仅附件作业 | `Assignment.problem` 为空的作业形态 |
@@ -95,25 +97,25 @@ flowchart LR
 `assignmentAndClassModule`：
 
 - `models.py`：`Assignment`、`AssignmentStatus`。
-- `views.py`：作业发布（单条 / 批量）、作业列表与详情（Web 与 JSON）、学生作业列表与详情、教师按班级查看作业 / 详情 / 学生列表、编辑与删除、`problem_meta_data`。
+- `views/` 包（`api_student.py`、`api_teacher.py`、`pages.py`）：作业发布（单条 / 批量）、作业列表与详情（Web 与 JSON）、学生作业列表与详情、教师按班级查看作业 / 详情 / 学生列表、编辑与删除；业务逻辑在 `services/assignment_service.py`，只读组装在 `selectors.py`。原 `problem_meta_data` 已迁至 `questionManageModule/views/meta_views.py`。
 - `urls.py`：页面路由，`app_name = 'assignment'`；`api_urls.py`：JSON 路由，`app_name = 'assignment_api'`。
 - `templates/`：`assignment_list.html`、`assignment_detail.html`、`student_homework.html`（学生端练习页，含提交与轮询脚本）。
-- `serializers.py`：`AssignmentSerializer`、`AssignmentStatusSerializer`，当前无任何视图引用；其中 `AssignmentStatusSerializer` 仍引用迁移 0007 已删除的 `status`、`answer_content`、`answer_data`、`score`、`feedback` 字段，属于过时代码。
+- `serializers.py`：`AssignmentSerializer`、`AssignmentStatusSerializer`，基线无任何视图引用；其中 `AssignmentStatusSerializer` 仍引用迁移 0007 已删除的 `status`、`answer_content`、`answer_data`、`score`、`feedback` 字段，属于过时代码；重构后已删除。
 - `tests.py`、`admin.py`：空（未注册 Admin，无模块级测试）。
 
 `gradingModule`：
 
 - `models.py`：`Submission` 及状态常量、分组、别名、判定属性。
-- `views.py`：提交入口、提交列表与详情、图片服务、按作业的提交列表、重做资格校验、Web 端提交列表 / 详情 / 重批 / 批量操作。
-- `tasks.py`：Celery 任务 `process_and_grade_submission`、同步执行体 `_run_grading`、AI 函数 `grade_submission_with_ai`、图片入参 `build_image_payload` 与 `is_publicly_reachable`。
-- `analysis_logic.py`：`MasteryService`（掌握度算法，见 §4.7）。
-- `skills.py`：`get_vlm_skill_config`，构造 VLM 的 system / user 提示词；`skill.py` 是内容完全相同的副本，当前只动态导入 `gradingModule.skills`，`skill.py` 未被引用。
+- `views/` 包（`api.py`、`pages.py`、`media.py`）：提交入口、提交列表与详情、图片服务、按作业的提交列表、重做资格校验、Web 端提交列表 / 详情 / 重批 / 批量操作；业务逻辑在 `services/submission_service.py`、`regrade_service.py`。
+- `tasks.py`：薄 Celery 入口 `process_and_grade_submission`，并 re-export `_run_grading`、`build_image_payload`、`is_publicly_reachable`、`encode_image_to_base64`、`grade_submission_with_ai`（既有导入与 `tests/test_p1_hardening.py` 依赖）；批改主流程在 `services/grading_pipeline.py`，AI/图片在 `services/ai/image_payload.py`、`vlm_client.py`、`prompts.py`。
+- `analysis_logic.py`：`MasteryService` 兼容 shim（实现迁至 `services/mastery_service.py`，见 §4.7）。
+- `skills.py`：`get_vlm_skill_config` 兼容 shim（实现迁至 `services/ai/prompts.py`），构造 VLM 的 system / user 提示词；重复的 `skill.py` 已删除。
 - `forms.py`：Web 提交列表筛选表单 `SubmissionFilterForm`，状态候选项直接来自 `Submission.STATUS_CHOICES`。
-- `urls.py`（`app_name = 'grading'`）与 `api_urls.py`（`app_name = 'grading_api'`）；`serializers.py` 中的 `SubmissionSerializer` 无视图引用且字段未覆盖 `choose_answer` 等新字段；`tests.py`、`admin.py` 为空。
+- `urls.py`（`app_name = 'grading'`）与 `api_urls.py`（`app_name = 'grading_api'`）；`serializers.py` 已删除（原 `SubmissionSerializer` 无视图引用且字段未覆盖 `choose_answer` 等新字段）；`tests.py`、`admin.py` 为空。
 
 ### 4.2 作业发布：单条与批量
 
-单条发布：`POST /api/v1/assignments/`，视图 `assignmentAndClassModule/views.py::push_assignment`。一个请求同时完成“新建题目”和“发布作业”：
+单条发布：`POST /api/v1/assignments/`，视图 `assignmentAndClassModule/views/api_teacher.py::push_assignment`（服务实现 `services/assignment_service.py`）。一个请求同时完成“新建题目”和“发布作业”：
 
 - 请求字段：`class_id`、`title`、`description`、`deadline`、`content`、`problem_type`、`subject`、`difficulty`、`tags`、`knowledge_points`、`estimated_time`、`points`、`answer`、`explanation`、`custom_prompt`。
 - 处理顺序：解析字段 → 查 `className` / `ProblemType` / `Subject` → 创建 `Answer`、`ProblemContent`、`Problem`（标题复用作业标题）→ 设置标签与知识点 M2M → 创建 `Assignment`（`teacher` 为当前 JWT 用户、`target_class`、`title`、`description = description or content`、`deadline`、`problem = new_problem`、`custom_prompt`）→ 为 `target_class.members.all()` 批量 `bulk_create` 初始 `AssignmentStatus`（`submission` 为空）。
@@ -356,11 +358,11 @@ VLM 调用细节（`grade_submission_with_ai`）：
   7. `StudentMastery.objects.get_or_create(student_id, knowledge_point_id)`，写入 `mastery_level = score`、`total_questions_attempted = submissions.count()` 并保存，返回 `score`。
 - 性质：掌握度是**按全部已批改提交重算**而非增量累加，因此对同一份提交重复触发不会重复加分；但 `ratio` 未做上限裁剪（AI 给出超过题分时 `mastery_level` 可超过 5.0），`total_questions_attempted` 统计的是查询集行数（包含被跳过的 `score is None` 行）。
 
-`BKTModule/services.py` 的 `BKTService.process_learning_event`：
+`bktModule/services/state.py` 的 `BKTService.process_learning_event`（经 `bktModule/services/__init__.py` 的 `BKTService` 门面暴露）：
 
 - 调用时机：批改成功且题目存在知识点时，按知识点循环调用，入参 `is_correct = submission.is_correct`（与 `MasteryService` 共用 0.6 阈值）、`submission_id = submission.id`。
 - 执行内容：在 `transaction.atomic()` 内先 `initialize_student_state(student_id, knowledge_point_id)`（`get_or_create` BKT 参数；读取历史 `LearningTrace`，统计 `total_attempts`、`correct_attempts`、`streak_length`，并按历史轨迹从 `p_L0` 重新推算 `mastery_probability`），再创建一条 `LearningTrace`（`outcome` 为 `CORRECT` / `INCORRECT`），最后调用 `BKTStudentState.update_from_outcome` 更新掌握概率、`total_attempts += 1`、`correct_attempts`、`streak_length` 与 `predicted_performance`；同步回填轨迹的 `predicted_mastery_before` / `predicted_mastery_after`。失败时记录日志并重新抛出，由 `tasks.py` 的逐知识点 `try/except` 吞掉。
-- 降级保护（仍保留在代码中，必须保留）：`tasks.py` 顶部对 `MasteryService` 与 `BKTService` 各有一层 `try/except ImportError`，导入失败时置 `None` 并记录 warning，批改主流程照常完成；运行时 `update_mastery_after_grading` 内部捕获所有异常，BKT 调用点逐知识点捕获异常并记录日志。
+- 降级保护（仍保留在代码中，必须保留）：基线 `tasks.py` 顶部对 `MasteryService` 与 `BKTService` 各有一层 `try/except ImportError`，导入失败时置 `None` 并记录 warning；重构后改为 `services/grading_pipeline.py` 函数内惰性获取（`_get_mastery_service` / `_get_bkt_service`，语义不变），批改主流程照常完成；运行时 `update_mastery_after_grading` 内部捕获所有异常，BKT 调用点逐知识点捕获异常并记录日志。
 - 触发顺序：先掌握度、后 BKT；两者都在 `Submission` 已保存为 `GRADED` 之后执行。
 - 幂等与重复累加风险：
   - `MasteryService`：重算型，重复触发不叠加分数。
@@ -450,45 +452,45 @@ JSON 接口：
 
 ## 6. 接口
 
-说明：页面路由挂在 `/assignment/`、`/grading/`、`/student/` 下；JSON 接口统一挂在 `/api/v1/` 下（`api/v1/urls.py` 聚合各 App 的 `api_urls.py`）。完整接口目录与 `API-*` 编号由 [DOC-08](./08-api-spec.md) 统一分配，本篇不自行编号。
+说明：页面路由挂在 `/assignment/`、`/grading/`、`/student/` 下；JSON 接口统一挂在 `/api/v1/` 下（`apiModule/v1/urls.py` 聚合各 App 的 `api_urls.py`）。完整接口目录与 `API-*` 编号由 [DOC-08](./08-api-spec.md) 统一分配，本篇不自行编号。
 
 页面与表单接口：
 
 | 方法与路径 | 视图函数 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `GET /assignment/assignments/` | `assignmentAndClassModule/views.py::assignment_list_web` | Session 登录且 `user_attribute >= 3`（`admin_required`） | 作业列表页，支持搜索、班级 / 教师 / 状态筛选与分页 |
-| `GET /assignment/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views.py::assignment_detail_web` | 同上 | 作业详情页，展示学生状态、提交率与平均分 |
-| `GET /student/assignments/` | `assignmentAndClassModule/views.py::student_homework` | 无装饰器（页面本身） | 渲染学生端练习页；已登录时注入初始 JWT 与用户信息 |
-| `GET /grading/submissions/` | `gradingModule/views.py::submission_list` | `gradingModule/views.py::admin_required`（`user_attribute >= 3`） | 提交记录列表页，按状态 / 题目 / 学生筛选，分页 25 |
-| `GET /grading/submissions/<int:submission_id>/` | `gradingModule/views.py::submission_detail` | 同上 | 提交详情页，含重新批改表单 |
-| `POST /grading/submissions/<int:submission_id>/regrade/` | `gradingModule/views.py::regrade_submission_view` | 同上 | 单条重新批改（重置为 `PENDING` 后投递任务，GET 直接重定向） |
-| `POST /grading/submissions/batch/` | `gradingModule/views.py::submission_batch_action` | 同上 | 批量重新批改（`regrade`）或批量删除（`delete`） |
+| `GET /assignment/assignments/` | `assignmentAndClassModule/views/pages.py::assignment_list_web` | Session 登录且 `user_attribute >= 3`（`admin_required`） | 作业列表页，支持搜索、班级 / 教师 / 状态筛选与分页 |
+| `GET /assignment/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views/pages.py::assignment_detail_web` | 同上 | 作业详情页，展示学生状态、提交率与平均分 |
+| `GET /student/assignments/` | `assignmentAndClassModule/views/pages.py::student_homework` | 无装饰器（页面本身） | 渲染学生端练习页；已登录时注入初始 JWT 与用户信息 |
+| `GET /grading/submissions/` | `gradingModule/views/pages.py::submission_list` | `userManageModule/decorators.py::admin_required(log_denial=True)`（`user_attribute >= 3`） | 提交记录列表页，按状态 / 题目 / 学生筛选，分页 25 |
+| `GET /grading/submissions/<int:submission_id>/` | `gradingModule/views/pages.py::submission_detail` | 同上 | 提交详情页，含重新批改表单 |
+| `POST /grading/submissions/<int:submission_id>/regrade/` | `gradingModule/views/pages.py::regrade_submission_view` | 同上 | 单条重新批改（重置为 `PENDING` 后投递任务，GET 直接重定向） |
+| `POST /grading/submissions/batch/` | `gradingModule/views/pages.py::submission_batch_action` | 同上 | 批量重新批改（`regrade`）或批量删除（`delete`） |
 
 JSON 接口（作业模块）：
 
 | 方法与路径 | 视图函数 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `POST /api/v1/assignments/` | `assignmentAndClassModule/views.py::push_assignment` | JWT（仅登录，未校验教师角色） | 单条发布：建题目 + 建作业 + 批量建学生状态 |
-| `POST /api/v1/assignments/batch/` | `assignmentAndClassModule/views.py::batch_push_assignments` | JWT（未校验教师角色） | 从题库选题批量发布，为班级成员建状态 |
-| `GET /api/v1/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views.py::get_student_homework_detail` | JWT 且学生在 `target_class` 内 | 学生作业详情；缺失时 `get_or_create` 状态记录 |
-| `POST /api/v1/assignments/<int:assignment_id>/update/` | `assignmentAndClassModule/views.py::update_assignment` | JWT 且为布置教师本人 | 编辑作业与关联题目 |
-| `DELETE` / `POST` `/api/v1/assignments/<int:assignment_id>/delete/` | `assignmentAndClassModule/views.py::delete_assignment` | JWT；`user_attribute >= 2`，教师只能删自己的，管理员可删任意 | 删除作业（级联学生状态，保留提交） |
-| `GET /api/v1/students/me/assignments/` | `assignmentAndClassModule/views.py::student_assignments` | JWT（学生本人所在班级） | 我的作业列表，支持请求头 `ClassId` 筛选 |
-| `GET /api/v1/classes/<int:class_id>/assignments/` | `assignmentAndClassModule/views.py::teacher_get_assignments` | JWT（按 `teacher=request.user` 过滤） | 本人在该班发布的作业列表 |
-| `GET /api/v1/classes/<int:class_id>/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views.py::teacher_get_assignments_detail` | 同上 | 作业统计详情 + 题目与 `custom_prompt` 编辑数据 |
-| `GET /api/v1/classes/<int:class_id>/assignments/<int:assignment_id>/students/` | `assignmentAndClassModule/views.py::teacher_get_students_assignments_list` | 同上 | 该作业下全班学生的提交与成绩列表 |
-| `GET /api/v1/questions/meta/` | `assignmentAndClassModule/views.py::problem_meta_data`（路由注册在 `questionManageModule/api_urls.py`） | JWT | 题目元数据（题型、科目、标签、知识点） |
+| `POST /api/v1/assignments/` | `assignmentAndClassModule/views/api_teacher.py::push_assignment` | JWT（仅登录，未校验教师角色） | 单条发布：建题目 + 建作业 + 批量建学生状态 |
+| `POST /api/v1/assignments/batch/` | `assignmentAndClassModule/views/api_teacher.py::batch_push_assignments` | JWT（未校验教师角色） | 从题库选题批量发布，为班级成员建状态 |
+| `GET /api/v1/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views/api_student.py::get_student_homework_detail` | JWT 且学生在 `target_class` 内 | 学生作业详情；缺失时 `get_or_create` 状态记录 |
+| `POST /api/v1/assignments/<int:assignment_id>/update/` | `assignmentAndClassModule/views/api_teacher.py::update_assignment` | JWT 且为布置教师本人 | 编辑作业与关联题目 |
+| `DELETE` / `POST` `/api/v1/assignments/<int:assignment_id>/delete/` | `assignmentAndClassModule/views/api_teacher.py::delete_assignment` | JWT；`user_attribute >= 2`，教师只能删自己的，管理员可删任意 | 删除作业（级联学生状态，保留提交） |
+| `GET /api/v1/students/me/assignments/` | `assignmentAndClassModule/views/api_student.py::student_assignments` | JWT（学生本人所在班级） | 我的作业列表，支持请求头 `ClassId` 筛选 |
+| `GET /api/v1/classes/<int:class_id>/assignments/` | `assignmentAndClassModule/views/api_teacher.py::teacher_get_assignments` | JWT（按 `teacher=request.user` 过滤） | 本人在该班发布的作业列表 |
+| `GET /api/v1/classes/<int:class_id>/assignments/<int:assignment_id>/` | `assignmentAndClassModule/views/api_teacher.py::teacher_get_assignments_detail` | 同上 | 作业统计详情 + 题目与 `custom_prompt` 编辑数据 |
+| `GET /api/v1/classes/<int:class_id>/assignments/<int:assignment_id>/students/` | `assignmentAndClassModule/views/api_teacher.py::teacher_get_students_assignments_list` | 同上 | 该作业下全班学生的提交与成绩列表 |
+| `GET /api/v1/questions/meta/` | `questionManageModule/views/meta_views.py::problem_meta_data`（路由注册在 `questionManageModule/api_urls.py`；基线在 `assignmentAndClassModule/views.py`） | JWT | 题目元数据（题型、科目、标签、知识点） |
 
 JSON 接口（批改模块）：
 
 | 方法与路径 | 视图函数 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `POST /api/v1/submissions/` | `gradingModule/views.py::submission_collection` → `submissionprocess` | JWT（`submissionprocess` 上校验） | 提交作答，支持 JSON 与 multipart；返回提交 ID |
-| `GET /api/v1/submissions/` | `gradingModule/views.py::submission_collection` → `showMySubmissions` | JWT | 我的提交列表，支持分页、`filter_by`、`sort_by`；`user_id` 仅管理员（>= 3）可查他人 |
-| `POST /api/v1/submissions/redo/` | `gradingModule/views.py::wx_redo_problem` | JWT | 申请重做资格校验，不修改历史数据；学生需科目已授权 |
-| `GET /api/v1/submissions/<int:submission_id>/` | `gradingModule/views.py::getASubmission` | JWT，本人或 `user_attribute >= 2` | 提交详情（含状态、分数、评分理由、图片 URL） |
-| `GET /api/v1/submissions/<int:submission_id>/image/` | `gradingModule/views.py::serve_submission_image` | **无认证装饰器** | 返回提交图片字节；空图片 404 |
-| `GET /api/v1/assignments/<int:assignment_id>/submissions/` | `gradingModule/views.py::getSubmissionsByAssignmentId` | JWT 且 `user_attribute >= 2` | 某作业下全部提交（教师视角） |
+| `POST /api/v1/submissions/` | `gradingModule/views/api.py::submission_collection` → `submissionprocess` | JWT（`submissionprocess` 上校验） | 提交作答，支持 JSON 与 multipart；返回提交 ID |
+| `GET /api/v1/submissions/` | `gradingModule/views/api.py::submission_collection` → `showMySubmissions` | JWT | 我的提交列表，支持分页、`filter_by`、`sort_by`；`user_id` 仅管理员（>= 3）可查他人 |
+| `POST /api/v1/submissions/redo/` | `gradingModule/views/api.py::wx_redo_problem` | JWT | 申请重做资格校验，不修改历史数据；学生需科目已授权 |
+| `GET /api/v1/submissions/<int:submission_id>/` | `gradingModule/views/api.py::getASubmission` | JWT，本人或 `user_attribute >= 2` | 提交详情（含状态、分数、评分理由、图片 URL） |
+| `GET /api/v1/submissions/<int:submission_id>/image/` | `gradingModule/views/media.py::serve_submission_image` | **无认证装饰器** | 返回提交图片字节；空图片 404 |
+| `GET /api/v1/assignments/<int:assignment_id>/submissions/` | `gradingModule/views/api.py::getSubmissionsByAssignmentId` | JWT 且 `user_attribute >= 2` | 某作业下全部提交（教师视角） |
 
 补充说明：
 
@@ -503,7 +505,7 @@ JSON 接口（批改模块）：
 权限模型（细节见 [DOC-03](./03-user-and-auth.md)）：
 
 - 角色判断统一使用整型 `User.user_attribute`：`0` 未定义、`1` 学生、`2` 老师、`3` 管理员、`4` 超级管理员；不存在 Django 权限点校验。
-- Web 页面：两处 `admin_required`（`userManageModule/decorators.py` 与 `gradingModule/views.py` 各定义一份，逻辑一致）要求已登录且 `user_attribute >= 3`，未登录跳转 `user:login`，权限不足提示后跳转 `question:problem_list`。
+- Web 页面：统一使用 `userManageModule/decorators.py::admin_required`（基线在 `userManageModule/decorators.py` 与 `gradingModule/views.py` 各定义一份，逻辑一致），要求已登录且 `user_attribute >= 3`；grading 管理视图使用 `@admin_required(log_denial=True)`，未登录跳转 `user:login`，权限不足提示后跳转 `question:problem_list` 并记录 `logger.info`。
 - JSON 接口：`jwt_login_required` 校验 `Authorization: Bearer <token>`，返回 401 及 `code`（401 缺少/格式错误、40101 过期、40102 无效、40103 用户不存在、40104 账号未激活）；`jwt_login_required` 成功后会覆盖 `request.user`。
 - 权限现状与缺口：
   - 作业发布 `push_assignment`、批量发布 `batch_push_assignments` 只要求 JWT，不检查 `user_attribute`，学生账号也可调用并创建题目与作业（见 §8）。
@@ -536,10 +538,10 @@ JSON 接口（批改模块）：
 
 ### 8.1 与 `PROJECT_MEMORY` 风险台账核对
 
-- R2（无用且会随 Python 版本失效的导入）：**部分已修复**——`gradingModule/views.py` 的 `from audioop import reverse` 已移除；`IntelligentHomeworkGradingSystem/settings.py` 顶部的 `from distutils.cygwinccompiler import CONFIG_H_OK` 仍存在（Python 3.12+ 启动失败），该风险在 settings 侧**仍成立**。
+- R2（无用且会随 Python 版本失效的导入）：**已修复（重构后）**——`gradingModule/views.py` 的 `from audioop import reverse` 已移除；`IntelligentHomeworkGradingSystem/settings.py` 顶部的 `from distutils.cygwinccompiler import CONFIG_H_OK` 已删除；`deploy.py::check_python` 按 3.10/3.11 口径校验。
 - R3（密钥与配置管理脆弱）：**仍成立**（与本模块相关的部分）——`OPENROUTER_API_KEY` 仍来自被 git 忽略的 `config.py`，新环境必须先复制 `config.example.py` 才能启动；`SERVER_BASE_URL` 仍是 `settings.py` 中的写死值。
 - R7（AI 批改依赖服务端图片可公网访问）：**已修复（存在残余风险）**——`tasks.py` 已实现 `build_image_payload`：URL 主机的 `is_publicly_reachable` 为假（localhost / 私网 IP / `.local` 域名）时自动改读本地文件并转 Base64 data URL，且新增 `tests/test_p1_hardening.py` 覆盖。残余风险：域名默认一律视为公网可达，内网 DNS 域名仍会走 URL 导致模型拉不到；图片 URL 路径已从旧文档的 `/grading/submission-image/<id>/` 变为 `/api/v1/submissions/<id>/image/`，而该图片视图无鉴权。
-- R8（测试覆盖极低）：**仍成立**——`assignmentAndClassModule/tests.py` 与 `gradingModule/tests.py` 仍为空；根目录 `tests/` 已覆盖提交越权、图片入参与迁移/路由守护，但批改状态机、重批幂等、掌握度与 BKT 联动仍无回归测试。
+- R8（测试覆盖极低）：**仍成立**——`assignmentAndClassModule/tests.py` 与 `gradingModule/tests.py` 仍为空；重构后根目录 `tests/` 共 7 个测试模块（含 `test_module_naming.py`/`test_architecture.py`/`test_decorators.py` 守卫，共 57 个测试方法），已覆盖提交越权、图片入参与迁移/路由/命名/架构守护，但批改状态机、重批幂等、掌握度与 BKT 联动仍无回归测试。
 - R9（部署与运维现实约束）：**部分已过期 / 部分仍成立**——Windows 下 Celery `--pool=solo` 仍成立（`runserver.bat`）；`settings.py` 现已配置控制台加滚动文件日志（`logs/app.log`），旧台帐“仅 console handler”已过期；`DEBUG=True` 与手维隧道域名白名单等仍成立。
 - R10（URL 命名四套体系并存）：**部分已过期**——作业与批改模块的后端路由已统一到 `/api/v1/<资源>/`（`api_urls.py`），`key=value` 路径参数已清除；但两个学生端页面脚本仍使用 `/grading/wx/...`、`/assignment/wx/...` 旧路径，客户端侧遗留**仍成立**。
 - 旧文档 / 项目记忆中的其他不一致：
@@ -550,7 +552,7 @@ JSON 接口（批改模块）：
 
 ### 8.2 本模块新发现的问题
 
-1. `custom_prompt` 未生效：`grade_submission_with_ai` 构造了 `custom_prompt_section` 但最终请求只使用 `gradingModule.skills.get_vlm_skill_config(total_score, standard_answer)`，教师自定义评分提示词对模型无影响；`skills.py` 与 `skill.py` 仍为重复文件。
+1. `custom_prompt` 未生效：`grade_submission_with_ai` 构造了 `custom_prompt_section` 但最终请求只使用 `gradingModule.skills.get_vlm_skill_config(total_score, standard_answer)`（`skills.py` 现为 `services/ai/prompts.py` 的 shim），教师自定义评分提示词对模型无影响；重复的 `skill.py` 已删除。
 2. `student_assignments` 取错学生状态：循环中用 `assignment.assignmentstatus_set.filter(assignment=assignment).first()` 未过滤 `student`，导致学生作业列表展示同班他人状态 / 分数；属数据正确性与隐私风险。
 3. 图片接口无鉴权：`GET /api/v1/submissions/<int:submission_id>/image/` 没有 `jwt_login_required` 与归属校验，匿名可按自增 ID 遍历读取学生答卷图片；`content_type` 固定为 `image/jpeg`。
 4. 学生端页面仍调用已移除的旧接口：`student_homework.html` 与 `static/homework/index.html` 使用 `/grading/wx/submissions/<id>/`、`/grading/wx/submissions/`、`/assignment/wx/get_student_homework_detail/<id>/`，当前路由只注册 `/api/v1/...`，轮询与详情加载返回 404。
@@ -591,12 +593,12 @@ JSON 接口（批改模块）：
 
 代码目录与关键文件：
 
-- [assignmentAndClassModule/](../../assignmentAndClassModule/)：`models.py`、`views.py`、`urls.py`、`api_urls.py`、`serializers.py`、`templates/`
-- [gradingModule/](../../gradingModule/)：`models.py`、`views.py`、`tasks.py`、`analysis_logic.py`、`skills.py`、`forms.py`、`urls.py`、`api_urls.py`、`templates/`
-- [BKTModule/services.py](../../BKTModule/services.py)：`BKTService.process_learning_event`
+- [assignmentAndClassModule/](../../assignmentAndClassModule/)：`models.py`、`views/` 包、`services/` 包、`selectors.py`、`urls.py`、`api_urls.py`、`templates/`（`serializers.py` 已删除）
+- [gradingModule/](../../gradingModule/)：`models.py`、`views/` 包、`tasks.py`、`services/` 包、`analysis_logic.py`（shim）、`skills.py`（shim）、`forms.py`、`urls.py`、`api_urls.py`、`templates/`
+- [bktModule/services/state.py](../../bktModule/services/state.py)：`BKTService.process_learning_event`（经 `services/__init__.py` 门面）
 - [questionManageModule/models.py](../../questionManageModule/models.py)：`Problem`、`StudentMastery`
 - [IntelligentHomeworkGradingSystem/settings.py](../../IntelligentHomeworkGradingSystem/settings.py)、[IntelligentHomeworkGradingSystem/celery.py](../../IntelligentHomeworkGradingSystem/celery.py)、[IntelligentHomeworkGradingSystem/urls.py](../../IntelligentHomeworkGradingSystem/urls.py)
-- [tests/](../../tests/)：`test_authorization.py`、`test_p1_hardening.py`、`test_migrations.py`、`test_url_convention.py`
+- [tests/](../../tests/)：`test_authorization.py`、`test_p1_hardening.py`、`test_migrations.py`、`test_url_convention.py`、`test_module_naming.py`、`test_architecture.py`、`test_decorators.py`
 
 ---
 

@@ -14,6 +14,7 @@
 - 文档描述以当前分支代码为准；代码与文档不一致时以代码为准，并记录在 `99-doc-code-diff.md`。
 - URL 规范化规划与实施记录见 `docs/URL_SPEC.md`（当前路由以代码为准，已基本按该规划落地）；未落地规划不混入现状正文。
 - 旧文档清理清单见 [DOC-00 第 10 节](./00-document-standard.md)。
+- 模块化重构后的目标结构、命名规范、目录改名映射与兼容 shim 见 [DOC-10](./10-modularization.md)。
 
 ## 2. 文档地图
 
@@ -28,6 +29,7 @@
 | DOC-06 | [06-bkt.md](./06-bkt.md) | 贝叶斯知识追踪：参数、状态更新、学习轨迹、班级分析 | `docs/vol-06-bkt` |
 | DOC-07 | [07-dkt-and-recommendation.md](./07-dkt-and-recommendation.md) | GRU 深度知识追踪：网络结构、训练、推理、题目推荐 | `docs/vol-07-dkt-and-recommendation` |
 | DOC-08 | [08-api-spec.md](./08-api-spec.md) | 接口约定、认证、响应与错误、全量路由清单 | `docs/vol-08-api-spec` |
+| DOC-10 | [10-modularization.md](./10-modularization.md) | 模块化重构：目标结构、命名规范、目录改名映射、共享内核与兼容 shim | 重构分支 |
 | 附录 | `99-doc-code-diff.md` | 文档与代码差异清单（交叉校对记录） | `docs/design` |
 
 ## 3. 建议阅读顺序
@@ -43,7 +45,7 @@
 | TBL-001 ~ TBL-003 | 用户、班级、任课教师（`userManageModule`） | DOC-03 |
 | TBL-004 ~ TBL-013 | 题库与掌握度（`questionManageModule`） | DOC-04 |
 | TBL-014 ~ TBL-016 | 作业、学生作业状态、提交（`assignmentAndClassModule`、`gradingModule`） | DOC-05 |
-| TBL-017 ~ TBL-021 | BKT 参数、学习轨迹、状态、班级分析、迁移历史（`BKTModule`） | DOC-06 |
+| TBL-017 ~ TBL-021 | BKT 参数、学习轨迹、状态、班级分析、迁移历史（`bktModule`，AppConfig `label` 保留 `BKTModule`） | DOC-06 |
 | 附录 | Django 内置表与 M2M 中间表 | DOC-02 附录、DOC-00 5.2 节 |
 
 完整注册表（模型类、实际表名、中文名）见 [DOC-00 第 5 节](./00-document-standard.md)。

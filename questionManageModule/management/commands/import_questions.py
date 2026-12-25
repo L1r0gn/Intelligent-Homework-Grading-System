@@ -2,7 +2,7 @@ import json
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
 from questionManageModule.models import Problem, ProblemContent, Answer  # 替换为你的实际应用名
-from questionManageModule.views import handle_problem_creation  # 导入核心处理函数
+from questionManageModule.services.problem_service import handle_problem_creation  # 导入核心处理函数
 
 User = get_user_model()
 

@@ -11,6 +11,8 @@
 
 ---
 
+> **模块化重构同步（DOC-10）**：本卷路由表与清单中的 `X/views.py::func` 现位于 `X/views/` 包（各模块 `views/__init__.py` re-export 同名视图函数，`X.views.func` 导入路径不变）；`api/v1/urls.py` 为 `apiModule/v1/urls.py`；`dktModule` 页面 namespace 为 `dkt`（原 `dkt_app`）、`bktModule` AppConfig `label='BKTModule'` 保留；根 `file_uploads.py` 为 `coreModule/uploads.py` 的兼容 shim。删除/迁移：`assignmentAndClassModule/views/meta.py` 已删除，`/api/v1/questions/meta/` 的 `problem_meta_data` 现由 `questionManageModule/views/meta_views.py` 提供；`IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::create_class`、`class_add`、`class_detail` 已删除；`gradingModule/skill.py`、`gradingModule/serializers.py`、`assignmentAndClassModule/serializers.py`、`bktModule/migration_models.py`、`IntelligentHomeworkGradingSystem/test.py` 已删除；`admin_required`/`teacher_required`/`student_required` 统一于 `userManageModule/decorators.py`（grading 页面 `@admin_required(log_denial=True)`，question 页面 `@admin_required(preserve_next=True, on_denied='dashboard')`，`userManageModule/class_views` `@admin_required(on_denied='dashboard')`）；`tests/` 现有 7 个测试模块（57 个测试方法）+ `userManageModule/tests.py` 16 个测试方法，CI 已取消 paths 过滤并先 `compileall` 再全量 `python manage.py test --noinput -v 2`。现状以当前代码与 [DOC-10](./10-modularization.md) 为准。
+
 ## 1. 目的与范围
 
 本卷描述智能作业批改系统（IHGS）在基线提交处的接口通用约定与全量路由清单（as-built 现状），并统一分配 `API-<域>-<三位序号>` 编号，作为其它卷引用接口时的唯一编号来源。
@@ -46,7 +48,7 @@
 
 ## 3. 概述
 
-路由由根 URLConf 分发：页面路由进入 6 个业务 App 的 `urls.py`（均通过 `include(..., namespace='<app>')` 挂载），JSON 接口统一先进入 `api/v1/urls.py`，再依次包含 6 个 App 的 `api_urls.py`（include 前缀均为空字符串）；另有 Django Admin 与 `DEBUG=True` 时的 `static()` 媒体路由。当前共 96 条业务路由：页面路由 54 条，`/api/v1/` 下的接口路由 42 条。全部路由都由显式 `path()` 注册，没有使用 DRF router，也没有 `re_path`。
+路由由根 URLConf 分发：页面路由进入 6 个业务 App 的 `urls.py`（均通过 `include(..., namespace='<app>')` 挂载），JSON 接口统一先进入 `apiModule/v1/urls.py`，再依次包含 6 个 App 的 `api_urls.py`（include 前缀均为空字符串）；另有 Django Admin 与 `DEBUG=True` 时的 `static()` 媒体路由。当前共 96 条业务路由：页面路由 54 条，`/api/v1/` 下的接口路由 42 条。全部路由都由显式 `path()` 注册，没有使用 DRF router，也没有 `re_path`。
 
 下图按 URLConf 层级展示路由总览；节点中的数字为路由条数，根节点下的 `/api/v1/` 聚合了 6 个 `api_urls.py`。
 
@@ -55,20 +57,20 @@ flowchart TD
     ROOT["根 URLConf<br/>IntelligentHomeworkGradingSystem/urls.py"] --> HOME["/（API-SYS-001）<br/>dashboard"]
     ROOT --> ADMIN["/admin/（API-SYS-002）<br/>Django Admin"]
     ROOT --> STU["/student/assignments/（API-ASN-001）<br/>student_homework"]
-    ROOT --> API["/api/v1/<br/>api/v1/urls.py 聚合入口"]
+    ROOT --> API["/api/v1/<br/>apiModule/v1/urls.py 聚合入口"]
     ROOT --> USER["/user/<br/>namespace user / 22 条"]
     ROOT --> QUESTION["/question/<br/>namespace question / 13 条"]
     ROOT --> GRADING["/grading/<br/>namespace grading / 4 条"]
     ROOT --> ASSIGN["/assignment/<br/>namespace assignment / 2 条"]
     ROOT --> BKT["/bkt/<br/>namespace bkt / 8 条"]
-    ROOT --> DKT["/dkt/<br/>namespace dkt_app / 3 条"]
+    ROOT --> DKT["/dkt/<br/>namespace dkt / 3 条"]
     ROOT -.->|"DEBUG=True 时 static() 注入"| MEDIA["/media/ 路径<br/>API-SYS-003"]
     API --> UAPI["userManageModule.api_urls<br/>namespace user_api / 13 条"]
     API --> QAPI["questionManageModule.api_urls<br/>namespace question_api / 8 条"]
     API --> GAPI["gradingModule.api_urls<br/>namespace grading_api / 5 条"]
     API --> AAPI["assignmentAndClassModule.api_urls<br/>namespace assignment_api / 9 条"]
-    API --> BAPI["BKTModule.api_urls<br/>namespace bkt_api / 6 条"]
-    API --> DAPI["dkt_app.api_urls<br/>namespace dkt_api / 1 条"]
+    API --> BAPI["bktModule.api_urls<br/>namespace bkt_api / 6 条"]
+    API --> DAPI["dktModule.api_urls<br/>namespace dkt_api / 1 条"]
 ```
 
 认证路径按入口类型与装饰器分支如下图所示。页面与 `/api/v1/` 的边界并非绝对：`/api/v1/` 下存在 Session 认证的 HTML/AJAX 路由，`/bkt/` 下存在 JSON 路由，见 §4.7 与 §8。
@@ -96,7 +98,7 @@ flowchart LR
 
 - 根 URLConf 之外的入口只有 Django Admin 与 `DEBUG` 媒体路由；没有 `legacy_urls.py`，也没有 `ENABLE_LEGACY_URLS` 开关；URLConf 中没有 `RedirectView`/重定向型路由条目，302 全部来自视图返回值（登录、权限与表单提交等）。
 - `DEBUG` 由环境变量 `DJANGO_DEBUG` 控制，未设置时默认为真；媒体路由只在 `DEBUG=True` 时注册，生产部署必须由 Web 服务器承载 `/media/` 与静态文件。
-- 存在已定义但未挂载到 URLConf 的视图函数：`IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::class_add`、`userManageModule/views.py::create_class`、`userManageModule/views.py::class_detail`；它们不在本卷路由清单中。
+- 基线存在已定义但未挂载到 URLConf 的视图函数：`IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::class_add`、`userManageModule/views.py::create_class`、`userManageModule/views.py::class_detail`；重构后上述函数已删除，当前 URLConf 外无此类未挂载视图。
 
 ## 4. 详细设计
 
@@ -115,7 +117,7 @@ JWT 相关端点与配置：
 
 - 获取：`POST /api/v1/auth/token/`（`TokenObtainPairView`），请求体 `username`、`password`，返回 `{refresh, access}`；认证失败返回 DRF 401 `{detail: ...}`。
 - 刷新：`POST /api/v1/auth/token/refresh/`（`TokenRefreshView`），请求体 `refresh`，返回 `{access}`；因为 `ROTATE_REFRESH_TOKENS=False`，不返回新的 refresh。失败返回 DRF 401；SimpleJWT 的刷新错误体通常带有 `detail` 与 `code` 字段。
-- 微信登录：`POST /api/v1/auth/wechat/`（`userManageModule/views.py::wx_login`，`@csrf_exempt`），JSON 请求体 `{code}`；服务端调用微信 `jscode2session` 换取 `openid`，执行 `User.objects.get_or_create(openid=openid, defaults={'username': openid})`，返回 `{refresh, access, user_id}`。错误形态为 `{error: ...}`，状态码 400/401/500。新用户 `user_attribute` 使用模型默认值 `0`（未定义）；该接口本身不检查 `is_active`，但后续携带其签发的 token 访问受保护接口时会被 `jwt_login_required` 以 `40104` 拒绝。
+- 微信登录：`POST /api/v1/auth/wechat/`（`userManageModule/views/auth_views.py::wx_login`，`@csrf_exempt`），JSON 请求体 `{code}`；服务端调用微信 `jscode2session` 换取 `openid`，执行 `User.objects.get_or_create(openid=openid, defaults={'username': openid})`，返回 `{refresh, access, user_id}`。错误形态为 `{error: ...}`，状态码 400/401/500。新用户 `user_attribute` 使用模型默认值 `0`（未定义）；该接口本身不检查 `is_active`，但后续携带其签发的 token 访问受保护接口时会被 `jwt_login_required` 以 `40104` 拒绝。
 - 请求头：`SIMPLE_JWT['AUTH_HEADER_TYPES'] = ('Bearer',)`；自定义装饰器要求请求头以精确的 `'Bearer '` 开头（大小写敏感）。token 有效期、签名密钥等配置项位于 `IntelligentHomeworkGradingSystem/settings.py` 的 `SIMPLE_JWT`（`ACCESS_TOKEN_LIFETIME`、`REFRESH_TOKEN_LIFETIME`、`ALGORITHM`、`SIGNING_KEY`、`USER_ID_FIELD`、`USER_ID_CLAIM` 等），配置语义与安全要求详见 [DOC-03](./03-user-and-auth.md)。`ROTATE_REFRESH_TOKENS=False`；`BLACKLIST_AFTER_ROTATION=True`，但 `INSTALLED_APPS` 未包含 `rest_framework_simplejwt.token_blacklist`，黑名单当前没有生效载体。
 
 `userManageModule/decorators.py::jwt_login_required` 的失败响应统一为 `JsonResponse`，包含 `code`、`error`、`message` 三个字段：
@@ -142,13 +144,14 @@ DRF 全局配置（`REST_FRAMEWORK`）：
 Web 端认证装饰器：
 
 - `login_required`：未登录时 302 到 `settings.LOGIN_URL`（`/user/login/`）；`dashboard` 额外指定 `login_url='user:login'`。
-- `admin_required` 在 5 个文件里重复定义，行为不完全一致：
-  - `userManageModule/decorators.py::admin_required`（被 `assignmentAndClassModule` 引用）与 `userManageModule/views.py::admin_required`：未登录跳 `user:login`；`user_attribute < 3` 跳 `question:problem_list`。
-  - `userManageModule/class_views.py::admin_required`：未登录跳 `user:login`；权限不足跳 `dashboard`。
-  - `questionManageModule/views.py::admin_required`：未登录跳转到 `reverse('user:login')` 加 `?next=<request.path>`；权限不足跳 `dashboard`。
-  - `gradingModule/views.py::admin_required`：未登录跳 `user:login`；权限不足跳 `question:problem_list`。
-- `teacher_required` 仅定义在 `userManageModule/class_views.py`：未登录跳 `user:login`；`user_attribute < 2` 跳 `dashboard`。
-- `student_required` 在 `userManageModule/decorators.py` 与 `userManageModule/class_views.py` 各定义一份：未登录跳 `user:login`；`user_attribute != 1` 跳 `dashboard`。
+- `admin_required` 统一由 `userManageModule/decorators.py` 提供（`admin_required(view_func=None, *, on_denied='question:problem_list', preserve_next=False, log_denial=False)`；基线在 5 个文件重复定义，重构后已收敛，本地副本全部删除）：
+  - 默认：未登录跳 `user:login`（无 `next`）；`user_attribute < 3` 跳 `question:problem_list`，不记 `logger.info`。
+  - `questionManageModule` 管理视图：`@admin_required(preserve_next=True, on_denied='dashboard')`，未登录跳 `user:login?next=<request.path>`；无权跳 `dashboard`。
+  - `gradingModule` 管理视图：`@admin_required(log_denial=True)`，无权跳 `question:problem_list` 并记录 `logger.info`。
+  - `userManageModule/class_views`：`@admin_required(on_denied='dashboard')`。
+  - 其他模块（`assignmentAndClassModule`、`bktModule` 等）：默认 `@admin_required`。
+- `teacher_required` 定义在 `userManageModule/decorators.py`（基线另在 `class_views.py`）：未登录跳 `user:login`；`user_attribute < 2` 跳 `dashboard`。
+- `student_required` 定义在 `userManageModule/decorators.py`（基线另在 `class_views.py`）：未登录跳 `user:login`；`user_attribute != 1` 跳 `dashboard`。
 - 角色编码来自 `User.user_attribute`：`0` 未定义、`1` 学生、`2` 老师、`3` 管理员、`4` 超级管理员；判定以整型比较为主（如 `>= 3` 视为管理员，`>= 2` 视为教师及以上）。
 
 匿名可访问的业务路由共 11 条：`/user/login/`、`/user/logout/`、`/user/register/`、`/api/v1/auth/token/`、`/api/v1/auth/token/refresh/`、`/api/v1/auth/wechat/`、`/student/assignments/`、`/api/v1/submissions/<int:submission_id>/image/`、`/bkt/learning-events/`、`/api/v1/learning-events/`、`/api/v1/students/<int:student_id>/mastery/`。其中图片、学习事件与 DKT 掌握度接口属于权限缺口，详见 §8。
@@ -158,10 +161,10 @@ Web 端认证装饰器：
 - DRF 解析器：带 `@api_view` 或继承 `APIView`/`GenericAPIView` 的端点统一接受 JSON、`application/x-www-form-urlencoded` 与 `multipart/form-data`（`REST_FRAMEWORK['DEFAULT_PARSER_CLASSES']`）。
 - 手工 JSON 解析：普通 Django 视图在需要 JSON 时直接 `json.loads(request.body)`，包括 `wx_login`、`wx_user_edit`、`userAddClass`、`quit_class`、`wx_redo_problem`、`ajax_create_subject`、`ajax_create_problem_type` 等；JSON 解析失败一般返回 400 `{error: ...}`。
 - 表单请求：网页端使用 `application/x-www-form-urlencoded` 提交 Django 表单与 `request.POST` 字段，例如 `login_view` 的 `username`/`password`、`user_profile` 的 `nickName`/`phone`、`user_edit` 的用户与科目字段、班级与题目表单。
-- 提交接口的兼容解析：`gradingModule/views.py::submissionprocess` 在 `request.content_type == 'application/json'` 时解析 JSON，否则从 `request.POST` 读取字段（`wx.uploadFile` 场景），同时从 `request.FILES` 取 `submitted_image`。`wx_redo_problem` 同样兼容 JSON 与 `request.POST`，并兼容 `problem_id`/`questionId` 两个字段名。
+- 提交接口的兼容解析：`gradingModule/views/api.py::submissionprocess` 在 `request.content_type == 'application/json'` 时解析 JSON，否则从 `request.POST` 读取字段（`wx.uploadFile` 场景），同时从 `request.FILES` 取 `submitted_image`。`wx_redo_problem` 同样兼容 JSON 与 `request.POST`，并兼容 `problem_id`/`questionId` 两个字段名。
 - 过滤器与开关头：`GET /api/v1/students/me/assignments/` 支持可选请求头 `ClassId`；`GET /user/classes/mine/` 在 `Accept: application/json` 时返回 JSON，否则返回 HTML；所有 JWT 接口使用 `Authorization: Bearer <token>`。
 
-文件上传端点（保存逻辑统一复用 `file_uploads.py::save_image`，单文件上限 5MB，允许扩展名 `.jpg` / `.jpeg` / `.png` / `.gif` / `.webp` / `.bmp`）：
+文件上传端点（保存逻辑统一复用 `coreModule/uploads.py::save_image`，根 `file_uploads.py` 为兼容 shim；单文件上限 5MB，允许扩展名 `.jpg` / `.jpeg` / `.png` / `.gif` / `.webp` / `.bmp`）：
 
 | 路径 | 文件字段 | 其它字段 | 保存位置与返回 |
 | --- | --- | --- | --- |
@@ -181,7 +184,7 @@ Web 端认证装饰器：
 | DRF `Response`（BKT） | `/api/v1/students/<int:student_id>/knowledge-profile/`、`/bkt/students/<int:student_id>/` 等 | 多为 `{success: true, data: ...}` 或 `{success: true, data, refreshed, time_left}`；错误为 `{success: false, error: ...}`；429 额外带 `time_left` 与 `can_refresh_at` |
 | `{success: true, ...}` JSON | `/api/v1/assignments/`、`/api/v1/questions/search/`、`/api/v1/questions/<int:question_id>/`、`/api/v1/submissions/redo/` 等 | 成功元素各异，如 `{success: true, assignment_id, problem_id, message}`、`{success: true, data, total, page, total_pages}`、`{success: true, question: {...}}`；错误有时带 `code`，有时只有 `error` |
 | 仅 `{data: ...}` | `/api/v1/users/<int:user_id>/`、`/api/v1/assignments/<int:assignment_id>/`、`/api/v1/classes/<int:class_id>/members/`、`/api/v1/classes/<int:class_id>/assignments/` 等 | 没有 `success` 标志；数据放在 `data` 字段，或为对象/数组 |
-| 裸对象与裸数组 | `/api/v1/submissions/<int:submission_id>/`、`/api/v1/assignments/<int:assignment_id>/submissions/`、`/api/v1/students/<int:student_id>/mastery/` | 直接返回对象或数组；`/api/v1/assignments/<int:assignment_id>/submissions/` 返回 JSON 数组（`safe=False`）；DKT 掌握度为扁平对象，无 `success`；`gradingModule/views.py::submissionprocess` 的 GET 分支也返回裸数组，但当前路由聚合 `submission_collection` 的 GET 分派到 `showMySubmissions`，不会走到该分支 |
+| 裸对象与裸数组 | `/api/v1/submissions/<int:submission_id>/`、`/api/v1/assignments/<int:assignment_id>/submissions/`、`/api/v1/students/<int:student_id>/mastery/` | 直接返回对象或数组；`/api/v1/assignments/<int:assignment_id>/submissions/` 返回 JSON 数组（`safe=False`）；DKT 掌握度为扁平对象，无 `success`；`gradingModule/views/api.py::submissionprocess` 的 GET 分支也返回裸数组，但当前路由聚合 `submission_collection` 的 GET 分派到 `showMySubmissions`，不会走到该分支 |
 | `{results: [...]}` | `/api/v1/students/search/`、`/user/classes/mine/`（`Accept: application/json`） | 仅返回结果数组，无分页元数据 |
 | 操作型 `{code, success, ...}` | `/api/v1/submissions/redo/`、`/api/v1/assignments/<int:assignment_id>/delete/`、`/api/v1/users/me/avatar/`、`/api/v1/uploads/images/`、`/api/v1/classes/<int:class_id>/members/<int:user_id>/` 等 | 常带 `code: 200` 与 `success: true`；错误常带 `code: 4xx` 与 `error` |
 | 仅 `{error: ...}` | 多数 `@jwt_login_required` 视图、`problem_meta_data`、`get_class_members` 等 | 失败时只返回 `error`（部分为中文描述，部分为英文），没有统一错误码 |
@@ -254,7 +257,7 @@ API 路由的分页与过滤：
   - 题库：`/api/v1/questions/random/`（GET 视图也加了 `@csrf_exempt`，实际无影响）、`/api/v1/uploads/images/`（`wx_upload_image`）。
   - 作业：`/api/v1/assignments/`（`push_assignment`）、`/api/v1/assignments/batch/`（`batch_push_assignments`）、`/api/v1/assignments/<int:assignment_id>/update/`（`update_assignment`）、`/api/v1/assignments/<int:assignment_id>/delete/`（`delete_assignment`）。
   - 批改：`/api/v1/submissions/`（`submission_collection`，内部调用的 `submissionprocess` 也标记了 `@csrf_exempt`）、`/api/v1/submissions/redo/`（`wx_redo_problem`）、`/api/v1/assignments/<int:assignment_id>/submissions/`（`getSubmissionsByAssignmentId`）。
-  - 未挂载视图 `userManageModule/views.py::create_class` 也带 `@csrf_exempt`，但当前无路由。
+  - 基线未挂载视图 `userManageModule/views.py::create_class` 也带 `@csrf_exempt`，但当前无路由；该函数重构后已删除。
 - 部分 Web 写操作通过 `GET` 链接触发且视图不校验方法（`user_delete`、`approve_teacher`、`reject_teacher`），因此不受 CSRF 保护（GET 不属于 CSRF 校验范围）；详见 §8。
 - `APPEND_SLASH`：`settings.py` 没有覆盖该配置，Django 默认 `True`，且 `MIDDLEWARE` 包含 `CommonMiddleware`。当前所有业务路由都带结尾斜杠，正常请求不会触发补斜杠；请求缺少结尾斜杠（如 `/api/v1`）会先 301 重定向。Django 4.2 在 `DEBUG=True` 时对需要补斜杠的 `POST`/`PUT`/`PATCH` 会抛出 `RuntimeError`，生产环境则可能因 301 导致客户端丢失请求体或改变方法。测试 `tests/test_url_convention.py` 强制所有非 `media` 路由以 `/` 结尾。
 - 媒体路由由 `django.conf.urls.static.static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)` 仅在 `DEBUG=True` 时追加，其正则路径不以斜杠结尾，测试中通过 `ALLOW_PATTERN_PREFIXES = ('^media/',)` 豁免。
@@ -269,14 +272,14 @@ API 路由的分页与过滤：
 | `questionManageModule/urls.py` | `question` | `/question/`，`include(..., namespace='question')` | 13 | `question` |
 | `gradingModule/urls.py` | `grading` | `/grading/`，`include(..., namespace='grading')` | 4 | `grading` |
 | `assignmentAndClassModule/urls.py` | `assignment` | `/assignment/`，`include(..., namespace='assignment')` | 2 | `assignment` |
-| `BKTModule/urls.py` | `bkt` | `/bkt/`，`include(..., namespace='bkt')` | 8 | `bkt` |
-| `dkt_app/urls.py` | `dkt_app` | `/dkt/`，`include(..., namespace='dkt_app')` | 3 | `dkt_app` |
+| `bktModule/urls.py` | `bkt` | `/bkt/`，`include(..., namespace='bkt')` | 8 | `bkt` |
+| `dktModule/urls.py` | `dkt` | `/dkt/`，`include(..., namespace='dkt')`（旧 namespace `dkt_app`，路径不变，见 [DOC-10](./10-modularization.md)） | 3 | `dkt` |
 | `userManageModule/api_urls.py` | `user_api` | `/api/v1/` 下空字符串 include | 13 | `user_api` |
 | `questionManageModule/api_urls.py` | `question_api` | `/api/v1/` 下空字符串 include | 8 | `question_api` |
 | `gradingModule/api_urls.py` | `grading_api` | `/api/v1/` 下空字符串 include | 5 | `grading_api` |
 | `assignmentAndClassModule/api_urls.py` | `assignment_api` | `/api/v1/` 下空字符串 include | 9 | `assignment_api` |
-| `BKTModule/api_urls.py` | `bkt_api` | `/api/v1/` 下空字符串 include | 6 | `bkt_api` |
-| `dkt_app/api_urls.py` | `dkt_api` | `/api/v1/` 下空字符串 include | 1 | `dkt_api` |
+| `bktModule/api_urls.py` | `bkt_api` | `/api/v1/` 下空字符串 include | 6 | `bkt_api` |
+| `dktModule/api_urls.py` | `dkt_api` | `/api/v1/` 下空字符串 include | 1 | `dkt_api` |
 
 现状判断：
 
@@ -300,7 +303,7 @@ API 路由的分页与过滤：
 - 路径均从根 URLConf 展开，包含前缀，逐字对应代码中的 `path()` 拼接结果；根 `path('', core_views.dashboard)` 在表中写为 `/`。
 - 方法列：`GET / POST` 表示两种方法均可用；`POST（GET 仅重定向）` 表示视图只在 POST 执行业务逻辑，GET 也返回 302 而不执行业务；标注 `（未限制方法）` 表示函数视图未检查 `request.method`（任何方法都会进入函数；按视图逻辑可能产生副作用或返回异常结果）。DRF `@api_view` 的方法集合受 `@api_view([...])` 限制。
 - 认证与权限列：`公开` = 无认证装饰器；`Session` = 登录态；`管理员` = `user_attribute >= 3`；`教师` = `user_attribute >= 2`；`学生` = `user_attribute == 1`；`JWT` = 通过 `Authorization: Bearer` 且由 `jwt_login_required` 校验；`仅本人`/`仅本班`/`仅作业拥有者` 等按视图内实际校验标注；没有校验的地方明确写“未校验”。
-- 视图列：函数写 `path/to/file.py::func`；类写 `path/to/file.py::ClassName` 或标明 DRF 类；不写行号。
+- 视图列：函数写 `path/to/file.py::func`；基线 `X/views.py::func` 在重构后对应 `X/views/` 包内同名函数（见卷首同步说明）；类写 `path/to/file.py::ClassName` 或标明 DRF 类；不写行号。
 - “对应设计卷”按业务归属列 DOC；页面与接口的细节以对应卷为准，本卷只负责路由与通用约定。
 
 ### 6.2 系统与根路由（SYS）
@@ -378,7 +381,7 @@ API 路由的分页与过滤：
 | API-QST-011 | GET / POST | `/question/knowledge-points/new/` | `questionManageModule/views.py::knowledge_point_create` | Session，管理员（>=3）；POST `name`、`subject`、`description` | `questionManageModule` | DOC-04 |
 | API-QST-012 | GET / POST | `/question/knowledge-points/<int:kp_id>/edit/` | `questionManageModule/views.py::knowledge_point_update` | Session，管理员（>=3）；更新名称、所属科目与描述 | `questionManageModule` | DOC-04 |
 | API-QST-013 | GET / POST | `/question/knowledge-points/<int:kp_id>/delete/` | `questionManageModule/views.py::knowledge_point_delete` | Session，管理员（>=3）；仅 POST 执行删除，GET 重定向回列表 | `questionManageModule` | DOC-04 |
-| API-QST-014 | GET | `/api/v1/questions/meta/` | `assignmentAndClassModule/views.py::problem_meta_data`（在 `questionManageModule/api_urls.py` 注册） | JWT；任意登录用户；返回启用题型、全部科目、标签、全部知识点；异常返回 `{success: false, error}` 500 | `questionManageModule`（视图归属 `assignmentAndClassModule`） | DOC-04 |
+| API-QST-014 | GET | `/api/v1/questions/meta/` | `questionManageModule/views/meta_views.py::problem_meta_data`（在 `questionManageModule/api_urls.py` 注册；基线在 `assignmentAndClassModule/views.py`，重构后已迁入本模块） | JWT；任意登录用户；返回启用题型、全部科目、标签、全部知识点；异常返回 `{success: false, error}` 500 | `questionManageModule` | DOC-04 |
 | API-QST-015 | GET | `/api/v1/questions/random/` | `questionManageModule/views.py::wx_question_detail_random` | JWT；学生受 `authorized_subjects` 过滤；支持 `subject_id`、`problem_type_id`、`kp_id`；按 DKT/薄弱知识点随机；成功 `{question: {id, content, problem_type}}`；无题 404 `{error}` | `questionManageModule` | DOC-04、DOC-07 |
 | API-QST-016 | GET | `/api/v1/questions/search/` | `questionManageModule/views.py::wx_search_questions` | JWT；学生受授权科目过滤；`keyword`、`kp_id`、`subject_id`、`problem_type_id`、`page`（固定 21/页）；返回 `{success, data, total, page, total_pages}` | `questionManageModule` | DOC-04 |
 | API-QST-017 | GET | `/api/v1/questions/<int:question_id>/` | `questionManageModule/views.py::wx_get_question_by_id` | JWT；仅返回 `is_active=True` 题目；命中 Redis 缓存后学生仍校验科目授权；成功 `{success: true, question}`；不存在/下架 404，无权限 403 | `questionManageModule` | DOC-04 |
@@ -422,36 +425,36 @@ API 路由的分页与过滤：
 
 | API 编号 | 方法 | 路径 | 视图 | 认证与权限 | 所属模块 | 对应设计卷 |
 | --- | --- | --- | --- | --- | --- | --- |
-| API-BKT-001 | GET | `/bkt/students/dashboard/` | `BKTModule/views.py::bkt_student_dashboard` | Session 登录；渲染 `bkt_student_dashboard.html` | `BKTModule` | DOC-06 |
-| API-BKT-002 | GET | `/bkt/classes/dashboard/` | `BKTModule/views.py::bkt_class_dashboard` | Session 登录；`user_attribute < 2` 时渲染 `backend_sys_base_page.html` 错误提示（HTTP 200），否则渲染班级看板 | `BKTModule` | DOC-06 |
-| API-BKT-003 | GET | `/bkt/students/<int:student_id>/` | `BKTModule/views.py::student_knowledge_profile` | DRF `@api_view(['GET'])` + Session `login_required`；学生仅可查看本人（否则 403），教师/管理员可查看任意学生；`refresh=true` 受 30 分钟冷却（学生 429）；返回 DRF JSON `{success, data, refreshed, time_left}` | `BKTModule` | DOC-06 |
-| API-BKT-004 | POST | `/bkt/students/<int:student_id>/prediction/` | `BKTModule/views.py::predict_student_performance` | DRF `@api_view(['POST'])` + Session `login_required`；未校验角色与 `student_id` 归属；请求 `knowledge_point_ids`；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-005 | GET | `/bkt/classes/<str:class_id>/analytics/` | `BKTModule/views.py::class_knowledge_analytics` | DRF GET + Session 登录 + `user_attribute >= 2`；`<str:class_id>` 实际按 `className.id` 查询；无分析数据时 404 `{success: false, error}`；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-006 | GET | `/bkt/knowledge-points/<int:kp_id>/parameters/` | `BKTModule/views.py::knowledge_point_parameters` | DRF GET + Session 登录 + `user_attribute >= 3`；`get_or_create` 对应 `BKTKnowledgeModel`；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-007 | POST | `/bkt/learning-events/` | `BKTModule/views.py::process_learning_event` | **无认证**（DRF `@api_view(['POST'])`，无 `login_required`/`jwt_login_required`，默认 `AllowAny`）；请求 `student_id`、`knowledge_point_id`、`is_correct`、`submission_id`；返回 `{success, data: {mastery_probability, probability_change, improvement}}` | `BKTModule` | DOC-06 |
-| API-BKT-008 | POST | `/bkt/maintenance/migrate/` | `BKTModule/views.py::migrate_bkt_data` | DRF POST + Session 登录 + `user_attribute >= 3`；`type` 取 `full`、`knowledge_points`、`submissions`、`states`、`parameters`；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-009 | GET | `/api/v1/students/<int:student_id>/knowledge-profile/` | `BKTModule/views.py::wx_student_knowledge_profile` | DRF GET + JWT；学生仅可查看本人（否则 403）；`refresh=true` 受 30 分钟冷却（学生 429）；返回 `{success, data, refreshed, time_left}` | `BKTModule` | DOC-06 |
-| API-BKT-010 | POST | `/api/v1/students/<int:student_id>/prediction/` | `BKTModule/views.py::wx_predict_student_performance` | DRF POST + JWT；未校验角色与 `student_id` 归属；请求 `knowledge_point_ids`；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-011 | GET | `/api/v1/students/<int:student_id>/knowledge-points/<int:kp_id>/state/` | `BKTModule/views.py::wx_student_kp_state` | DRF GET + JWT；学生仅可查看本人（否则 403）；无学习记录返回 404 `{success: false, error}`；返回扁平状态字段与 `success: true` | `BKTModule` | DOC-06 |
-| API-BKT-012 | GET | `/api/v1/students/<int:student_id>/knowledge-points/<int:kp_id>/traces/` | `BKTModule/views.py::wx_student_kp_traces` | DRF GET + JWT；学生仅可查看本人（否则 403）；返回 `{success: true, count, data}`，按 `attempt_time` 正序 | `BKTModule` | DOC-06 |
-| API-BKT-013 | GET | `/api/v1/classes/<str:class_id>/analytics/` | `BKTModule/views.py::wx_class_knowledge_analytics` | DRF GET + JWT + `user_attribute >= 2`；`<str:class_id>` 实际按 `className.id` 查询；返回 `{success, data}` | `BKTModule` | DOC-06 |
-| API-BKT-014 | POST | `/api/v1/learning-events/` | `BKTModule/views.py::wx_process_learning_event` | **无认证**（DRF `@api_view(['POST'])`，无认证装饰器，默认 `AllowAny`）；与 API-BKT-007 逻辑基本重复；返回 `{success, data}` | `BKTModule` | DOC-06 |
+| API-BKT-001 | GET | `/bkt/students/dashboard/` | `bktModule/views.py::bkt_student_dashboard` | Session 登录；渲染 `bkt_student_dashboard.html` | `bktModule` | DOC-06 |
+| API-BKT-002 | GET | `/bkt/classes/dashboard/` | `bktModule/views.py::bkt_class_dashboard` | Session 登录；`user_attribute < 2` 时渲染 `backend_sys_base_page.html` 错误提示（HTTP 200），否则渲染班级看板 | `bktModule` | DOC-06 |
+| API-BKT-003 | GET | `/bkt/students/<int:student_id>/` | `bktModule/views.py::student_knowledge_profile` | DRF `@api_view(['GET'])` + Session `login_required`；学生仅可查看本人（否则 403），教师/管理员可查看任意学生；`refresh=true` 受 30 分钟冷却（学生 429）；返回 DRF JSON `{success, data, refreshed, time_left}` | `bktModule` | DOC-06 |
+| API-BKT-004 | POST | `/bkt/students/<int:student_id>/prediction/` | `bktModule/views.py::predict_student_performance` | DRF `@api_view(['POST'])` + Session `login_required`；未校验角色与 `student_id` 归属；请求 `knowledge_point_ids`；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-005 | GET | `/bkt/classes/<str:class_id>/analytics/` | `bktModule/views.py::class_knowledge_analytics` | DRF GET + Session 登录 + `user_attribute >= 2`；`<str:class_id>` 实际按 `className.id` 查询；无分析数据时 404 `{success: false, error}`；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-006 | GET | `/bkt/knowledge-points/<int:kp_id>/parameters/` | `bktModule/views.py::knowledge_point_parameters` | DRF GET + Session 登录 + `user_attribute >= 3`；`get_or_create` 对应 `BKTKnowledgeModel`；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-007 | POST | `/bkt/learning-events/` | `bktModule/views.py::process_learning_event` | **无认证**（DRF `@api_view(['POST'])`，无 `login_required`/`jwt_login_required`，默认 `AllowAny`）；请求 `student_id`、`knowledge_point_id`、`is_correct`、`submission_id`；返回 `{success, data: {mastery_probability, probability_change, improvement}}` | `bktModule` | DOC-06 |
+| API-BKT-008 | POST | `/bkt/maintenance/migrate/` | `bktModule/views.py::migrate_bkt_data` | DRF POST + Session 登录 + `user_attribute >= 3`；`type` 取 `full`、`knowledge_points`、`submissions`、`states`、`parameters`；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-009 | GET | `/api/v1/students/<int:student_id>/knowledge-profile/` | `bktModule/views.py::wx_student_knowledge_profile` | DRF GET + JWT；学生仅可查看本人（否则 403）；`refresh=true` 受 30 分钟冷却（学生 429）；返回 `{success, data, refreshed, time_left}` | `bktModule` | DOC-06 |
+| API-BKT-010 | POST | `/api/v1/students/<int:student_id>/prediction/` | `bktModule/views.py::wx_predict_student_performance` | DRF POST + JWT；未校验角色与 `student_id` 归属；请求 `knowledge_point_ids`；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-011 | GET | `/api/v1/students/<int:student_id>/knowledge-points/<int:kp_id>/state/` | `bktModule/views.py::wx_student_kp_state` | DRF GET + JWT；学生仅可查看本人（否则 403）；无学习记录返回 404 `{success: false, error}`；返回扁平状态字段与 `success: true` | `bktModule` | DOC-06 |
+| API-BKT-012 | GET | `/api/v1/students/<int:student_id>/knowledge-points/<int:kp_id>/traces/` | `bktModule/views.py::wx_student_kp_traces` | DRF GET + JWT；学生仅可查看本人（否则 403）；返回 `{success: true, count, data}`，按 `attempt_time` 正序 | `bktModule` | DOC-06 |
+| API-BKT-013 | GET | `/api/v1/classes/<str:class_id>/analytics/` | `bktModule/views.py::wx_class_knowledge_analytics` | DRF GET + JWT + `user_attribute >= 2`；`<str:class_id>` 实际按 `className.id` 查询；返回 `{success, data}` | `bktModule` | DOC-06 |
+| API-BKT-014 | POST | `/api/v1/learning-events/` | `bktModule/views.py::wx_process_learning_event` | **无认证**（DRF `@api_view(['POST'])`，无认证装饰器，默认 `AllowAny`）；与 API-BKT-007 逻辑基本重复；返回 `{success, data}` | `bktModule` | DOC-06 |
 
 ### 6.10 深度知识追踪（DKT）
 
 | API 编号 | 方法 | 路径 | 视图 | 认证与权限 | 所属模块 | 对应设计卷 |
 | --- | --- | --- | --- | --- | --- | --- |
-| API-DKT-001 | GET | `/dkt/students/` | `dkt_app/views.py::student_list_view` | Session 登录；仅 `user_attribute in [2, 3, 4]` 显示学生列表，其他角色渲染 `student_list.html` 错误提示（HTTP 200） | `dkt_app` | DOC-07 |
-| API-DKT-002 | GET | `/dkt/students/<int:student_id>/mastery/` | `dkt_app/views.py::view_student_mastery` | Session 登录；仅教师/管理员/超管（`in [2, 3, 4]`），其他角色渲染 `my_mastery.html` 错误提示（HTTP 200）；内部调用 `get_student_mastery_view` | `dkt_app` | DOC-07 |
-| API-DKT-003 | GET | `/dkt/my-mastery/` | `dkt_app/views.py::my_mastery_view` | Session 登录；学生查看本人预测；教师/管理员渲染 `student_list_view` 的学生列表（直接调用函数并返回渲染结果，不是 HTTP 重定向） | `dkt_app` | DOC-07 |
-| API-DKT-004 | GET | `/api/v1/students/<int:student_id>/mastery/` | `dkt_app/views.py::get_student_mastery_view` | **无认证、无权限校验**（普通 Django 视图，未加装饰器）；返回扁平 JSON（`student_id`、`student_name`、`knowledge_dim`、`mastery_predictions`、`exercise_sequence`、`concept_labels`、`avg_mastery_history`、`last_concept_mastery`、`current_avg_mastery`、`exercise_times`、`concept_mastery_history`）；无数据返回 `message` 与空数组；异常 500 `{error}` | `dkt_app` | DOC-07 |
+| API-DKT-001 | GET | `/dkt/students/` | `dktModule/views.py::student_list_view` | Session 登录；仅 `user_attribute in [2, 3, 4]` 显示学生列表，其他角色渲染 `student_list.html` 错误提示（HTTP 200） | `dktModule` | DOC-07 |
+| API-DKT-002 | GET | `/dkt/students/<int:student_id>/mastery/` | `dktModule/views.py::view_student_mastery` | Session 登录；仅教师/管理员/超管（`in [2, 3, 4]`），其他角色渲染 `my_mastery.html` 错误提示（HTTP 200）；内部调用 `get_student_mastery_view` | `dktModule` | DOC-07 |
+| API-DKT-003 | GET | `/dkt/my-mastery/` | `dktModule/views.py::my_mastery_view` | Session 登录；学生查看本人预测；教师/管理员渲染 `student_list_view` 的学生列表（直接调用函数并返回渲染结果，不是 HTTP 重定向） | `dktModule` | DOC-07 |
+| API-DKT-004 | GET | `/api/v1/students/<int:student_id>/mastery/` | `dktModule/views.py::get_student_mastery_view` | **无认证、无权限校验**（普通 Django 视图，未加装饰器）；返回扁平 JSON（`student_id`、`student_name`、`knowledge_dim`、`mastery_predictions`、`exercise_sequence`、`concept_labels`、`avg_mastery_history`、`last_concept_mastery`、`current_avg_mastery`、`exercise_times`、`concept_mastery_history`）；无数据返回 `message` 与空数组；异常 500 `{error}` | `dktModule` | DOC-07 |
 
 ## 7. 权限、事务与异常
 
 ### 7.1 权限
 
 - 角色仍以 `User.user_attribute` 整型编码为准：管理员类页面要求 `>= 3`，教师类功能要求 `>= 2`，学生操作要求 `== 1`；没有使用 Django `Group`/`Permission` 判权。
-- 网页端页面路由主要通过 `login_required`、`admin_required`、`teacher_required`、`student_required` 判权，未通过时返回 302 跳转；`BKTModule` 的班级看板与 `dkt_app` 的两个页面以“渲染错误模板 + HTTP 200”表示无权限，而不是 403。
+- 网页端页面路由主要通过 `login_required`、`admin_required`、`teacher_required`、`student_required` 判权，未通过时返回 302 跳转；`bktModule` 的班级看板与 `dktModule` 的两个页面以“渲染错误模板 + HTTP 200”表示无权限，而不是 403。
 - 小程序 JWT 路由主要依靠 `jwt_login_required`，再在视图内部按角色/归属补充校验；当前多处缺口直接影响权限模型：
   - 无认证：`API-GRD-008`（提交图片）、`API-BKT-007` 与 `API-BKT-014`（学习事件，可修改 BKT 状态）、`API-DKT-004`（任意学生 DKT 掌握度）。
   - 任意登录用户可越权：`API-USR-012`（读任意用户）、`API-USR-013`（改任意用户，且可改 `attribute`）、`API-ASN-004`/`API-ASN-005`（发布作业未校验教师角色）、`API-CLS-013`（读任意班级成员）、`API-BKT-010`（预测任意学生）、`API-QST-014`（任意 JWT 用户获取题库元数据）。
@@ -472,8 +475,8 @@ API 路由的分页与过滤：
 | 重新批改 | `gradingModule/views.py::regrade_submission_view`、`submission_batch_action` | 逐条保存状态/分数/提示后投递 `process_and_grade_submission`；没有显式事务；多条批量重批中途失败可能只重置部分记录 |
 | 题目创建/更新/删除/批量操作 | `questionManageModule/views.py::handle_problem_creation`、`question_update`、`question_delete`、`question_batch_action` | `handle_problem_creation` 与 `question_update` 内部各自使用 `transaction.atomic`（`question_update` 的缓存删除也在 `with` 块内）；数据库写入后调用 `delete_question_detail_cache` 与 `rebuild_question_index()`；缓存与布隆属于进程内/Redis 外部状态，不随数据库事务回滚，两者也不是原子操作 |
 | 题目导入审核 | `questionManageModule/views.py::question_import_review` | 逐个题目调用 `handle_problem_creation`，每个题目各自事务；单个失败记录到 `error_items` 继续处理下一条，最后清理 Session 数据 |
-| 学习事件/画像刷新 | `BKTModule/views.py::process_learning_event`、`wx_process_learning_event`、画像 `refresh` 分支 | 视图层没有显式事务或幂等键；直接调用 `BKTService` 并返回结果；异常时返回 500 JSON；重复调用会再次进入服务层处理 |
-| 文件上传 | `file_uploads.py::save_image` 与各上传视图 | `default_storage.save` 先落盘，再由视图更新数据库字段（如 `User.wx_avatar`）；数据库保存失败时不会自动删除已保存文件 |
+| 学习事件/画像刷新 | `bktModule/views.py::process_learning_event`、`wx_process_learning_event`、画像 `refresh` 分支 | 视图层没有显式事务或幂等键；直接调用 `BKTService` 并返回结果；异常时返回 500 JSON；重复调用会再次进入服务层处理 |
+| 文件上传 | `coreModule/uploads.py::save_image`（根 `file_uploads.py` 为兼容 shim）与各上传视图 | `default_storage.save` 先落盘，再由视图更新数据库字段（如 `User.wx_avatar`）；数据库保存失败时不会自动删除已保存文件 |
 
 ### 7.3 异常与降级
 
@@ -519,11 +522,11 @@ API 路由的分页与过滤：
 | 模块目录 | 页面路由 | `/api/v1/` 接口路由 | 合计 | 备注 |
 | --- | --- | --- | --- | --- |
 | `userManageModule` | 22 | 13 | 35 | 含 token/refresh 视图注册与 Session 的 `/api/v1/students/search/` |
-| `questionManageModule` | 13 | 8 | 21 | 含 `questions/meta`（视图实现位于 `assignmentAndClassModule`）与 `students/me/stats` |
+| `questionManageModule` | 13 | 8 | 21 | 含 `questions/meta`（基线视图实现位于 `assignmentAndClassModule`，重构后由本模块提供，见 [DOC-10](./10-modularization.md)）与 `students/me/stats` |
 | `gradingModule` | 4 | 5 | 9 | 含公开的提交图片接口 |
 | `assignmentAndClassModule` | 3 | 9 | 12 | 页面含根挂载的 `/student/assignments/` |
-| `BKTModule` | 8 | 6 | 14 | `/bkt/` 下 6 条页面前缀路由实际返回 JSON |
-| `dkt_app` | 3 | 1 | 4 | `/api/v1/students/<int:student_id>/mastery/` 无认证 |
+| `bktModule` | 8 | 6 | 14 | `/bkt/` 下 6 条页面前缀路由实际返回 JSON |
+| `dktModule` | 3 | 1 | 4 | `/api/v1/students/<int:student_id>/mastery/` 无认证 |
 | `IntelligentHomeworkGradingSystem` | 1 | 0 | 1 | 仅首页 `dashboard` |
 | 合计 | 54 | 42 | 96 | 另有 Admin 与 DEBUG 媒体路由 2 条 |
 
@@ -551,8 +554,8 @@ API 路由的分页与过滤：
 | 命名不一致 | `assignment` 命名空间仅 `list`、`detail`；页面与 API 局部路由名重复（`submission_detail`、`class_analytics`、`learning_event`、`student_prediction`、`student_mastery` 等）；请求/响应字段 snake_case 与 camelCase 混用；`teacher_id` 是 `ClassTeacher.id` | 反查路由名时必须加命名空间；字段名易错；`teacher_id` 语义误用风险 | URL_SPEC 的命名统一只完成了一部分，未完全达到 `<app>_<resource>_<action>` |
 | 路径参数转换器 | 除 BKT 的两条 `classes/<str:class_id>/analytics/` 外均为 `<int:...>`；BKT 视图实际用 `className.objects.get(id=class_id)` | `<str:class_id>` 可接收任意字符串，非数字或不存在时在视图内触发异常（多被捕获为 500），与整型主键语义不符 | URL_SPEC 原则 2 要求路径参数一律 `<int:xxx>`；此处未完全符合 |
 | 页面/接口边界 | `/api/v1/` 存在 4 条 Session 路由：`/api/v1/users/`（HTML 表单 `user_add`）、`/api/v1/students/search/`、`/api/v1/subjects/`、`/api/v1/problem-types/`；`/bkt/` 下 6 条页面前缀路由返回 JSON（BKT-003~BKT-008） | 小程序按 `/api/v1/` 约定调用时可能拿到 302/HTML；页面前缀下的 JSON 接口无法通过 `bkt_api` 命名空间统一管理 | URL_SPEC 原则 1 的“页面与接口彻底分离”未完全实现 |
-| 未挂载视图 | `IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::class_add`、`create_class`、`class_detail` 定义了函数但不在任何 `urls.py` 中 | 存在死代码/旧接口残留，阅读代码易误判为可用接口 | 不属于 URL_SPEC 已列项，建议在重构时清理或重新挂载 |
-| 路由测试与 CI 注释 | `tests/test_url_convention.py` 实际包含 8 个测试方法（无 `key=value`、尾斜杠、snake_case、无重复名、无重复路径、API 命名空间、LOGIN_URL 可解析、登录落地页存在）；`.github/workflows/url-ci.yml` 注释仍写“6 条路由规范断言” | 测试本身覆盖完整；注释过期易误导评审 | 建议同步更新工作流注释 |
+| 未挂载视图 | 基线 `IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::class_add`、`create_class`、`class_detail` 定义了函数但不在任何 `urls.py` 中（重构后：上述函数与 `generate_class_code` 均已删除） | 原为死代码/旧接口残留；重构后已清理 | 不属于 URL_SPEC 已列项；重构已完成清理 |
+| 路由测试与 CI 注释 | `tests/test_url_convention.py` 实际包含 8 个测试方法（无 `key=value`、尾斜杠、snake_case、无重复名、无重复路径、API 命名空间、LOGIN_URL 可解析、登录落地页存在）；基线 `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言” | 测试本身覆盖完整；注释过期易误导评审 | 重构后 CI 已取消 paths 过滤、先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除 |
 
 ### 8.4 认证、权限与安全相关已知问题
 
@@ -578,19 +581,19 @@ API 路由的分页与过滤：
   - 改动约束：任何路径调整、权限加入或 Content-Type 修正必须同步修改 `gradingModule/tasks.py::build_image_payload` 与 `tests/test_p1_hardening.py`；如果直接给图片接口加登录/JWT 校验，VLM 通过公网 URL 拉图将失败，必须改为 base64 内联、签名 URL 或专门的内部代理方案。该接口是 `docs/URL_SPEC.md` §4.4 和 PROJECT_MEMORY R7 重点提醒的高影响点。
   - `gradingModule/api_urls.py` 的注释与实现不一致，应在后续重构中明确“公开可读”还是“鉴权读取”的产品决策，并补齐测试。
 - 其它文件访问：
-  - `/media/<path>` 仅在 `DEBUG=True` 时由 Django `static()` 直接暴露，无权限校验；`file_uploads.py::save_image` 的保存目录为 `media/avatars/...` 与 `media/uploads/YYYY/MM/...`，`Submission.submitted_image` 保存于 `media/submissions/...`；生产环境必须由 Web 服务器配置访问策略，不能假设 Django 会做鉴权。
+  - `/media/<path>` 仅在 `DEBUG=True` 时由 Django `static()` 直接暴露，无权限校验；`coreModule/uploads.py::save_image`（根 `file_uploads.py` 为兼容 shim）的保存目录为 `media/avatars/...` 与 `media/uploads/YYYY/MM/...`，`Submission.submitted_image` 保存于 `media/submissions/...`；生产环境必须由 Web 服务器配置访问策略，不能假设 Django 会做鉴权。
   - `API-USR-010`（头像上传）与 `API-QST-021`（通用图片上传）校验文件大小上限与扩展名后返回绝对 URL，不校验上传者与业务对象关系（头像只能改本人，通用图片要求教师及以上）；上传文件一旦写入 MEDIA 目录可被任何拿到 URL 的用户访问。
   - 批改/作业详情接口也会返回图片地址（例如 `getASubmission` 使用 `request.build_absolute_uri(submission.submitted_image.url)`，`get_student_homework_detail` 直接返回 `submitted_image.url`），头像与通用图片上传接口同样返回指向 MEDIA 的 URL；需与上述 MEDIA 暴露策略一起评估。
   - `API-QST-004`（下载导入模板）返回带 `Content-Disposition: attachment` 的 JSON 模板，需要 Session 管理员，不是敏感文件接口。
 
 ### 8.6 响应、配置与测试约束
 
-- 响应格式不统一已在 §4.3 列出；其中三个典型差异容易导致客户端解析失败：`gradingModule/views.py::submissionprocess` 的 GET 分支返回裸数组（当前 `submission_collection` 的 GET 分派到 `showMySubmissions`，不会走到该分支），而 `showMySubmissions` 返回 `{data, total_count, page, has_more}`；`/api/v1/assignments/<int:assignment_id>/submissions/` 返回裸数组而同类接口返回 `{data}`；错误体在 `{error}`、`{success: false, error}`、`{code, error, message}`、DRF `{detail}` 与纯文本之间切换。
+- 响应格式不统一已在 §4.3 列出；其中三个典型差异容易导致客户端解析失败：`gradingModule/views/api.py::submissionprocess` 的 GET 分支返回裸数组（当前 `submission_collection` 的 GET 分派到 `showMySubmissions`，不会走到该分支），而 `showMySubmissions` 返回 `{data, total_count, page, has_more}`；`/api/v1/assignments/<int:assignment_id>/submissions/` 返回裸数组而同类接口返回 `{data}`；错误体在 `{error}`、`{success: false, error}`、`{code, error, message}`、DRF `{detail}` 与纯文本之间切换。
 - 429 仅出现在 BKT 画像强制刷新冷却；项目未配置 DRF throttling，其它接口没有速率限制；也未配置全局分页与权限类。
 - `settings.py` 中 `DEFAULT_PARSER_CLASSES`、`DEFAULT_AUTHENTICATION_CLASSES`、`SIMPLE_JWT`、`LOGIN_URL='/user/login/'`、`CSRF_TRUSTED_ORIGINS`、`ALLOWED_HOSTS`、`SERVER_BASE_URL` 是接口行为的关键配置项；`CSRF_TRUSTED_ORIGINS`/`ALLOWED_HOSTS` 包含需要部署前收敛的手工维护条目（不在此重复具体值），`DEBUG` 必须通过环境变量在生产关闭。
 - `APPEND_SLASH` 未显式配置，依赖 Django 默认 `True`；若未来关闭该类中间件或改变默认行为，需要同步检查所有 miss-slash 路径。测试 `tests/test_url_convention.py` 只检查配置后的路由表，不会在运行时模拟缺失斜杠请求。
-- 测试现状：`tests/test_url_convention.py` 8 个方法守护路由约定；`tests/test_authorization.py` 覆盖提交越权、提交详情越权、作业提交列表越权；`tests/test_p1_hardening.py` 覆盖图片 URL/base64 与题目缓存索引回退；`userManageModule/tests.py` 含部分页面与 `user_api:student_search` 测试；`questionManageModule`、`BKTModule` 没有独立 App 测试，`assignmentAndClassModule/tests.py`、`gradingModule/tests.py`、`dkt_app/tests.py` 为占位文件。
-- CI 工作流 `.github/workflows/url-ci.yml` 会执行 `python manage.py check` 与 `python manage.py test tests` 并在 Job Summary 导出不含 Admin 的路由清单；工作流注释中“6 条路由规范断言”与当前 8 个测试方法不一致。
+- 测试现状：重构后 `tests/` 共 7 个测试模块（共 57 个测试方法）——`tests/test_url_convention.py` 8 个方法守护路由约定；`tests/test_authorization.py` 8 个方法覆盖提交越权、提交详情越权、作业提交列表越权等；`tests/test_p1_hardening.py` 10 个方法覆盖图片 URL/base64 与题目缓存索引回退；`tests/test_migrations.py` 3 个方法守护迁移；新增 `tests/test_module_naming.py`（6）、`tests/test_architecture.py`（7）、`tests/test_decorators.py`（15）守护命名/旧目录清理、分层依赖与装饰器契约；`userManageModule/tests.py` 16 个方法含部分页面与 `user_api:student_search` 测试；`questionManageModule`、`bktModule` 没有独立 App 测试，`assignmentAndClassModule/tests.py`、`gradingModule/tests.py`、`dktModule/tests.py` 为占位文件。
+- CI 工作流 `.github/workflows/url-ci.yml` 已取消 paths 过滤：配置 Python 3.10 后先 `python -m compileall`，再 `python manage.py check` 与全量 `python manage.py test --noinput -v 2`（覆盖 `tests/` 与各 App `tests.py`），并在 Job Summary 导出不含 Admin 的路由清单；旧注释中“6 条路由规范断言”已移除。
 
 ## 9. 关联文档
 
@@ -608,19 +611,22 @@ API 路由的分页与过滤：
 - 背景文档：[URL 规范化规划](../URL_SPEC.md)、[项目记忆与风险台账](../PROJECT_MEMORY.md)、[仓库根 README](./README.md)、旧接口文档 api_structure.md（已过时，已在本次整理中移除，见 DOC-00 第 10 节）
 - 代码目录与关键文件：
   - 项目配置：[IntelligentHomeworkGradingSystem/urls.py](../../IntelligentHomeworkGradingSystem/urls.py)、[IntelligentHomeworkGradingSystem/settings.py](../../IntelligentHomeworkGradingSystem/settings.py)
-  - API 聚合：[api/v1/urls.py](../../api/v1/urls.py)
-  - 用户与班级：[userManageModule/urls.py](../../userManageModule/urls.py)、[userManageModule/api_urls.py](../../userManageModule/api_urls.py)、[userManageModule/views.py](../../userManageModule/views.py)、[userManageModule/class_views.py](../../userManageModule/class_views.py)、[userManageModule/decorators.py](../../userManageModule/decorators.py)
-  - 题库：[questionManageModule/urls.py](../../questionManageModule/urls.py)、[questionManageModule/api_urls.py](../../questionManageModule/api_urls.py)、[questionManageModule/views.py](../../questionManageModule/views.py)
-  - 作业：[assignmentAndClassModule/urls.py](../../assignmentAndClassModule/urls.py)、[assignmentAndClassModule/api_urls.py](../../assignmentAndClassModule/api_urls.py)、[assignmentAndClassModule/views.py](../../assignmentAndClassModule/views.py)
-  - 批改：[gradingModule/urls.py](../../gradingModule/urls.py)、[gradingModule/api_urls.py](../../gradingModule/api_urls.py)、[gradingModule/views.py](../../gradingModule/views.py)、[gradingModule/tasks.py](../../gradingModule/tasks.py)
-  - BKT：[BKTModule/urls.py](../../BKTModule/urls.py)、[BKTModule/api_urls.py](../../BKTModule/api_urls.py)、[BKTModule/views.py](../../BKTModule/views.py)
-  - DKT：[dkt_app/urls.py](../../dkt_app/urls.py)、[dkt_app/api_urls.py](../../dkt_app/api_urls.py)、[dkt_app/views.py](../../dkt_app/views.py)
-  - 上传公共逻辑：[file_uploads.py](../../file_uploads.py)
+  - API 聚合：[apiModule/v1/urls.py](../../apiModule/v1/urls.py)
+  - 用户与班级：[userManageModule/urls.py](../../userManageModule/urls.py)、[userManageModule/api_urls.py](../../userManageModule/api_urls.py)、[userManageModule/views/](../../userManageModule/views/)、[userManageModule/class_views.py](../../userManageModule/class_views.py)（顶层 shim）、[userManageModule/decorators.py](../../userManageModule/decorators.py)
+  - 题库：[questionManageModule/urls.py](../../questionManageModule/urls.py)、[questionManageModule/api_urls.py](../../questionManageModule/api_urls.py)、[questionManageModule/views/](../../questionManageModule/views/)
+  - 作业：[assignmentAndClassModule/urls.py](../../assignmentAndClassModule/urls.py)、[assignmentAndClassModule/api_urls.py](../../assignmentAndClassModule/api_urls.py)、[assignmentAndClassModule/views/](../../assignmentAndClassModule/views/)
+  - 批改：[gradingModule/urls.py](../../gradingModule/urls.py)、[gradingModule/api_urls.py](../../gradingModule/api_urls.py)、[gradingModule/views/](../../gradingModule/views/)、[gradingModule/tasks.py](../../gradingModule/tasks.py)
+  - BKT：[bktModule/urls.py](../../bktModule/urls.py)、[bktModule/api_urls.py](../../bktModule/api_urls.py)、[bktModule/views/](../../bktModule/views/)
+  - DKT：[dktModule/urls.py](../../dktModule/urls.py)、[dktModule/api_urls.py](../../dktModule/api_urls.py)、[dktModule/views/](../../dktModule/views/)
+  - 上传公共逻辑：[coreModule/uploads.py](../../coreModule/uploads.py)（根 `file_uploads.py` 为兼容 shim）
 - 测试与 CI：
   - [tests/test_url_convention.py](../../tests/test_url_convention.py)
   - [tests/test_authorization.py](../../tests/test_authorization.py)
   - [tests/test_p1_hardening.py](../../tests/test_p1_hardening.py)
   - [tests/test_migrations.py](../../tests/test_migrations.py)
+  - [tests/test_module_naming.py](../../tests/test_module_naming.py)
+  - [tests/test_architecture.py](../../tests/test_architecture.py)
+  - [tests/test_decorators.py](../../tests/test_decorators.py)
   - [.github/workflows/url-ci.yml](../../.github/workflows/url-ci.yml)
 
 ## 10. 修订记录
@@ -633,7 +639,7 @@ API 路由的分页与过滤：
 
 ### A.1 定位
 
-本卷是当前基线代码的**现状（as-built）接口规格与全量路由清单**，一切结论以 `urls.py`、`api_urls.py`、`api/v1/urls.py` 与视图代码为准。`docs/URL_SPEC.md` 是一份 URL 规范化改造规格：其 §1–§8 记录改造前的审计结论与目标态，§9 则记录了 2026-10-31 在 `refactor/url-normalization` 分支上的实施结果。因此不能把 URL_SPEC 整体当作“尚未落地的规划”；它的 §1–§8 审计数字已过期，§9 的改造结果与当前基线代码基本一致，但仍有若干未实现项、实现差异和后续新增路由未登记。
+本卷是当前基线代码的**现状（as-built）接口规格与全量路由清单**，一切结论以 `urls.py`、`api_urls.py`、`apiModule/v1/urls.py` 与视图代码为准。`docs/URL_SPEC.md` 是一份 URL 规范化改造规格：其 §1–§8 记录改造前的审计结论与目标态，§9 则记录了 2026-10-31 在 `refactor/url-normalization` 分支上的实施结果。因此不能把 URL_SPEC 整体当作“尚未落地的规划”；它的 §1–§8 审计数字已过期，§9 的改造结果与当前基线代码基本一致，但仍有若干未实现项、实现差异和后续新增路由未登记。
 
 ### A.2 已实现 / 未实现差异核查
 
@@ -642,7 +648,7 @@ API 路由的分页与过滤：
 | 路由总数 | §1：101 条；§4.8：目标约 95 条；§9：实际 89 条 | 96 条业务路由（54 页面 + 42 API，不含 Admin/media）；另 2 条基础设施路由 | 规范化已落地；比 §9 多 7 条后续新增路由（见 §8.2），需更新 URL_SPEC 或差异台账 |
 | `key=value` 路径参数 | §1：2 处 | 0 处 | 已实现（旧审计过期） |
 | 缺尾斜杠 | §1：2 处 | 业务路由 0 处；`media` 正则按测试豁免 | 已实现（旧审计过期） |
-| 页面与接口分离 | §2 原则 1、§5 Step 1：页面 `/<app>/`、接口 `/api/v1/` | 已建立 `api/v1/urls.py` + 6 个 `api_urls.py`；页面 6 个 include 均带 namespace | 主干已实现；但 `/api/v1/` 仍有 4 条 Session 认证路由（其中 1 条为 HTML 表单），`/bkt/` 下 6 条 JSON 路由未归入 `bkt_api`（§8.3） |
+| 页面与接口分离 | §2 原则 1、§5 Step 1：页面 `/<app>/`、接口 `/api/v1/` | 已建立 `apiModule/v1/urls.py` + 6 个 `api_urls.py`；页面 6 个 include 均带 namespace（DKT 页面 namespace 由 `dkt_app` 改为 `dkt`，路径不变，见 [DOC-10](./10-modularization.md)） | 主干已实现；但 `/api/v1/` 仍有 4 条 Session 认证路由（其中 1 条为 HTML 表单），`/bkt/` 下 6 条 JSON 路由未归入 `bkt_api`（§8.3） |
 | `app_name` 与命名空间 | §1：仅 bkt、dkt 有 `app_name`；§2 原则 6：每个 app 必加 | 12 个 URLConf 模块全部声明 `app_name`；API include 未显式传 `namespace`，由 `app_name` 提供实例命名空间 | 已实现；旧审计“无 namespace”已过期 |
 | 路由名规范与无重复 | §2 原则 6、§5 Step 4 | 路由名 snake_case；未发现重复全限定名或重复路径；局部名在 page/API 命名空间间复用；`tests/test_url_convention.py` 有 8 个测试方法 | 规范测试已落地；命名仍有小瑕疵（`assignment:list`/`detail` 等），CI 注释“6 条”过期 |
 | 删除重复路由 | §4.1、§4.3、§4.5：删除 `class_name/add`、`class/create`、`/assignment/wx/get_problem_meta_data/` | 当前无上述路径；`questions/meta` 仅 `/api/v1/questions/meta/` 一条；`/user/users/new/` 与 `/api/v1/users/` 共用 `user_add` 视图 | 旧重复已删除；仍有语义别名（§8.3） |

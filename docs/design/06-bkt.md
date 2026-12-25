@@ -11,11 +11,13 @@
 
 ---
 
+> **模块化重构同步（DOC-10）**：`bktModule/services.py` 已拆为 `services/` 包（`__init__.py` 的 `BKTService` 门面组合 `state.py`、`profile.py`、`analytics.py`），`bktModule/views.py` 已拆为 `views/` 包（`pages.py`、`api.py`，`views/__init__.py` re-export 全部 14 个视图函数）；`bktModule/migration_models.py` 已删除（`MigrationHistory` 现仅定义于 `models.py`）；AppConfig 为 `BktModuleConfig`（`name='bktModule'`，保留 `label='BKTModule'`）；批改链路的 BKT 调用位于 `gradingModule/services/grading_pipeline.py` 函数内惰性导入。本卷中 `bktModule/services.py::X` / `bktModule/views.py::X` 均对应现 `services/`、`views/` 包内同名方法/函数（`bktModule.services.BKTService`、`bktModule.views.<func>` 导入路径不变）。现状以当前代码与 [DOC-10](./10-modularization.md) 为准。
+
 ## 1. 目的与范围
 
 ### 1.1 目的
 
-本篇描述 `BKTModule` 在基线提交处的现状设计（as-built），回答以下问题：
+本篇描述 `bktModule`（AppConfig `label` 保留历史值 `BKTModule`，见 [DOC-10](./10-modularization.md)）在基线提交处的现状设计（as-built），回答以下问题：
 
 - BKT 四个核心参数与遗忘衰减因子的默认值、含义、参数校验与概率更新公式是什么；
 - 一次批改结果如何通过 `BKTService.process_learning_event` 写入 `LearningTrace`、更新 `BKTStudentState`，是否会重复写入；
@@ -26,9 +28,9 @@
 
 ### 1.2 包含
 
-- `BKTModule/` 下全部 Python 代码：`models.py`、`migration_models.py`、`bkt_engine.py`、`services.py`、`data_migration.py`、`views.py`、`urls.py`、`api_urls.py`、`admin.py`、`apps.py`。
-- `BKTModule/migrations/` 中的两个迁移与 `BKTModule/templates/` 目录的模板概览。
-- `gradingModule/tasks.py` 对 `BKTService` 的调用与降级，`gradingModule/models.py` 的 `Submission.is_correct` 判定口径。
+- `bktModule/` 下全部 Python 代码：`models.py`、`bkt_engine.py`、`services/` 包（`__init__.py`、`state.py`、`profile.py`、`analytics.py`）、`data_migration.py`、`views/` 包（`pages.py`、`api.py`）、`urls.py`、`api_urls.py`、`admin.py`、`apps.py`（`migration_models.py` 已删除）。
+- `bktModule/migrations/` 中的两个迁移与 `bktModule/templates/` 目录的模板概览。
+- `gradingModule/services/grading_pipeline.py`（`tasks.py` 为薄 Celery 入口）对 `BKTService` 的调用与降级，`gradingModule/models.py` 的 `Submission.is_correct` 判定口径。
 - `IntelligentHomeworkGradingSystem/views.py` 首页工作台对 `BKTStudentState` 的只读聚合。
 
 ### 1.3 不包含
@@ -37,7 +39,7 @@
 - 全量路由清单与接口编号，见 [DOC-08](./08-api-spec.md)；本篇只列 BKT 相关路由，不自行编号 `API-*`。
 - 批改链路整体设计见 [DOC-05](./05-assignment-and-grading.md)；知识点树与 `StudentMastery` 见 [DOC-04](./04-question-bank.md)。
 - GRU 深度知识追踪（DKT）见 [DOC-07](./07-dkt-and-recommendation.md)，与 BKT 是两套独立实现。
-- `BKTModule` 没有 `management/commands/` 目录，相关运维入口在 §4.6 说明。
+- `bktModule` 没有 `management/commands/` 目录，相关运维入口在 §4.6 说明。
 
 ---
 
@@ -63,14 +65,14 @@
 
 ## 3. 概述
 
-`BKTModule` 负责知识追踪的“可解释概率诊断”部分：为知识点维护一组 BKT 参数（TBL-017），把学生的每次答题结果记录为学习轨迹（TBL-018），维护学生 × 知识点的实时掌握概率与统计（TBL-019），并按班级聚合知识点掌握情况（TBL-020），迁移与参数训练过程写入迁移历史（TBL-021）。模块内没有 Celery 任务：学习事件在批改 Worker 或 HTTP 请求线程内同步计算；只有“强制刷新画像”的频控使用 Django cache（Redis `db1`）。
+`bktModule` 负责知识追踪的“可解释概率诊断”部分：为知识点维护一组 BKT 参数（TBL-017），把学生的每次答题结果记录为学习轨迹（TBL-018），维护学生 × 知识点的实时掌握概率与统计（TBL-019），并按班级聚合知识点掌握情况（TBL-020），迁移与参数训练过程写入迁移历史（TBL-021）。模块内没有 Celery 任务：学习事件在批改 Worker 或 HTTP 请求线程内同步计算；只有“强制刷新画像”的频控使用 Django cache（Redis `db1`）。
 
 模块与外部的关系见下图。批改链路是主要写入来源，页面与小程序接口是读取与维护入口；首页工作台只读聚合 `BKTStudentState` 作为“薄弱知识点”卡片。
 
 ```mermaid
 flowchart LR
-    T["gradingModule/tasks.py::_run_grading<br/>批改完成 (STATUS_GRADED)"] -->|"process_learning_event"| S["BKTService"]
-    V["BKTModule/views.py<br/>Session 页面 / JWT 接口"] --> S
+    T["gradingModule/services/grading_pipeline.py::run_grading<br/>批改完成 (STATUS_GRADED)"] -->|"process_learning_event"| S["BKTService"]
+    V["bktModule/views/ 包<br/>Session 页面 / JWT 接口"] --> S
     V -->|"update_class_analytics"| A["BKTClassAnalytics (TBL-020)"]
     S --> K["BKTKnowledgeModel (TBL-017)"]
     S --> L["LearningTrace (TBL-018)"]
@@ -85,17 +87,17 @@ flowchart LR
 
 | 文件 | 职责 |
 | --- | --- |
-| `BKTModule/apps.py` | `BktmoduleConfig`，`name = 'BKTModule'`，在 `INSTALLED_APPS` 中注册 |
-| `BKTModule/models.py` | 5 个 ORM 模型；`BKTStudentState.update_from_outcome` 封装状态更新 |
-| `BKTModule/migration_models.py` | 重复定义的 `MigrationHistory`，全仓库无 import，未被 Django 注册（见 §4.5.4） |
-| `BKTModule/bkt_engine.py` | `BKTEngine` 与 `MultiSkillBKTEngine` |
-| `BKTModule/services.py` | `BKTService`：学习事件、画像、预测、重建、班级分析 |
-| `BKTModule/data_migration.py` | `BKTDataMigrationService`、`BKTParameterInitializationService` |
-| `BKTModule/views.py` | 14 个视图：小程序接口、管理端接口、页面视图、维护入口 |
-| `BKTModule/urls.py` / `api_urls.py` | 页面/后台路由（`/bkt/`，`app_name = 'bkt'`）与 `/api/v1/` 路由（`app_name = 'bkt_api'`） |
-| `BKTModule/admin.py` | 5 个模型全部注册到 Django Admin |
-| `BKTModule/migrations/` | `0001_initial.py`、`0002_alter_bktclassanalytics_unique_together.py` |
-| `BKTModule/templates/` | 2 个看板 HTML 与 1 个空 JS 文件（见 §4.6） |
+| `bktModule/apps.py` | `BktModuleConfig`，`name = 'bktModule'`，**保留 `label = 'BKTModule'`**（历史迁移与 `django_migrations` 兼容，见 [DOC-10](./10-modularization.md)）；可保留 `BktmoduleConfig` 别名；在 `INSTALLED_APPS` 中注册 |
+| `bktModule/models.py` | 5 个 ORM 模型；`BKTStudentState.update_from_outcome` 封装状态更新 |
+| ~~`bktModule/migration_models.py`~~（已删除） | 重构前重复定义的 `MigrationHistory` 死代码，已删除；现仅 `models.py` 定义（见 §4.5.4） |
+| `bktModule/bkt_engine.py` | `BKTEngine` 与 `MultiSkillBKTEngine` |
+| `bktModule/services/` 包 | `BKTService` 门面（`__init__.py` 组合 `state.py`、`profile.py`、`analytics.py`）：学习事件、画像、预测、重建、班级分析 |
+| `bktModule/data_migration.py` | `BKTDataMigrationService`、`BKTParameterInitializationService` |
+| `bktModule/views/` 包 | `pages.py`（页面视图、管理端接口、维护入口）与 `api.py`（JWT 接口），共 14 个视图 |
+| `bktModule/urls.py` / `api_urls.py` | 页面/后台路由（`/bkt/`，`app_name = 'bkt'`）与 `/api/v1/` 路由（`app_name = 'bkt_api'`） |
+| `bktModule/admin.py` | 5 个模型全部注册到 Django Admin |
+| `bktModule/migrations/` | `0001_initial.py`、`0002_alter_bktclassanalytics_unique_together.py` |
+| `bktModule/templates/` | 2 个看板 HTML 与 1 个空 JS 文件（见 §4.6） |
 
 ---
 
@@ -187,10 +189,10 @@ P(correct) = mastery_prob * (1 - p_S) + (1 - mastery_prob) * p_G
 
 调用点在 `gradingModule/tasks.py::_run_grading`，选择题分支与主观题分支各有一处，位置在写完 `Submission` 分数/状态之后、`MasteryService.update_mastery_after_grading` 之后：
 
-- 模块顶部用 `try: from BKTModule.services import BKTService` 包裹，导入失败时置 `BKTService = None` 并记录 warning，批改链路继续。
+- 模块顶部用 `try: from bktModule.services import BKTService` 包裹，导入失败时置 `BKTService = None` 并记录 warning，批改链路继续（模块化重构后改为函数内惰性导入，降级语义不变，见 [DOC-10](./10-modularization.md)）。
 - 两个分支都以 `if BKTService and problem.knowledge_points.exists():` 为前提，取 `is_correct = submission.is_correct`（由 `Submission.score_ratio >= Submission.CORRECT_RATIO_THRESHOLD` 且 `status == STATUS_GRADED` 派生，阈值为 `0.6`）。
 - 对题目的每个知识点分别调用 `BKTService.process_learning_event(...)`，每个知识点外层有独立 `try/except`：异常只记录 `logger.error`，不中断其他知识点，也不影响批改结果与 `Submission` 状态。
-- 重新批改（`gradingModule/views.py::regrade_submission_view` 与 `submission_batch_action` 的 `regrade`）会把 `status` 重置为 `PENDING`、`score` 清空并重新投递 `process_and_grade_submission`，因此同一 `Submission` 会被再次送入 BKT。
+- 重新批改（`gradingModule/views/pages.py::regrade_submission_view` 与 `submission_batch_action` 的 `regrade`）会把 `status` 重置为 `PENDING`、`score` 清空并重新投递 `process_and_grade_submission`，因此同一 `Submission` 会被再次送入 BKT。
 
 一次批改结果的流转与判定逻辑见下图：
 
@@ -212,7 +214,7 @@ flowchart TD
 
 #### 4.2.2 去重与幂等结论
 
-经逐行核对 `BKTModule/services.py::BKTService.process_learning_event` 与 `BKTModule/models.py::LearningTrace`：
+经逐行核对 `bktModule/services/state.py::BKTService.process_learning_event` 与 `bktModule/models.py::LearningTrace`：
 
 - 函数**不按 `submission_id` 去重**，也不查询“该学生 × 该知识点 × 该 submission 是否已有轨迹”；
 - `LearningTrace` 没有 `(student, knowledge_point, submission_id)` 唯一约束，`submission_id` 只是可空的 `PositiveIntegerField`（不是外键）。
@@ -271,8 +273,8 @@ sequenceDiagram
 ### 4.4 班级分析：计算入口、标识符与唯一约束
 
 - 计算入口只有 `BKTService.update_class_analytics(class_identifier, class_type='CLASS')`，由两个视图调用：
-  - `BKTModule/views.py::wx_class_knowledge_analytics`（JWT，`user_attribute >= 2`）先按 `className.objects.get(id=class_id)` 取班级，再调用 `update_class_analytics(class_identifier=current_class.code)`，随后按 `class_identifier=str(current_class.code)` 查询返回；
-  - `BKTModule/views.py::class_knowledge_analytics`（Session，`user_attribute >= 2`）同样以 `className.code` 调用与查询，若查询无结果返回 404。
+  - `bktModule/views/api.py::wx_class_knowledge_analytics`（JWT，`user_attribute >= 2`）先按 `className.objects.get(id=class_id)` 取班级，再调用 `update_class_analytics(class_identifier=current_class.code)`，随后按 `class_identifier=str(current_class.code)` 查询返回；
+  - `bktModule/views/pages.py::class_knowledge_analytics`（Session，`user_attribute >= 2`）同样以 `className.code` 调用与查询，若查询无结果返回 404。
   - 两处都没有传 `class_type`，因此线上只会产生 `class_type='CLASS'` 的记录；`class_type='GRADE'` 没有任何调用方。
 - `class_identifier` 的取值是 `className.code`（班级码，`max_length=6`、唯一、由 `className.generate_unique_code` 生成：2 位字母 + 2 位数字 + 2 位字母，字母排除 `I`、`O`），不是班级主键、班级名或 `className.grade` 字段。`class_identifier` 字段本身是 `CharField(max_length=50)`。
 - 计算逻辑：
@@ -306,22 +308,22 @@ sequenceDiagram
 
 #### 4.5.3 运维入口
 
-上述四个服务只通过 `POST /bkt/maintenance/migrate/`（`BKTModule/views.py::migrate_bkt_data`，要求 `user_attribute >= 3`）触发，请求体 `type` 取值：`full`（默认，四步全跑）、`knowledge_points`、`submissions`、`states`、`parameters`。`BKTModule` 没有 `management/commands/` 目录，也没有对应的自定义管理命令；手册里给出的 Django shell 调用方式仍然有效（见 §8 对 `docs/PROJECT_MEMORY.md` 的核对）。
+上述四个服务只通过 `POST /bkt/maintenance/migrate/`（`bktModule/views/pages.py::migrate_bkt_data`，要求 `user_attribute >= 3`）触发，请求体 `type` 取值：`full`（默认，四步全跑）、`knowledge_points`、`submissions`、`states`、`parameters`。`bktModule` 没有 `management/commands/` 目录，也没有对应的自定义管理命令；手册里给出的 Django shell 调用方式仍然有效（见 §8 对 `docs/PROJECT_MEMORY.md` 的核对）。
 
 #### 4.5.4 `MigrationHistory` 的使用与重复定义现状
 
 `MigrationHistory`（TBL-021，表 `bkt_migration_history`）记录迁移类型（`INITIAL` / `PARAMETER_UPDATE` / `DATA_CLEANUP` / `MODEL_CHANGE`）、描述、状态（`PENDING` / `RUNNING` / `SUCCESS` / `FAILED`，默认 `PENDING`）、开始与完成时间、错误信息与处理记录数。实际代码只在 `data_migration.py` 中创建记录，创建时即写 `RUNNING`，`PENDING` 从未被写入。`admin.py` 将其注册到 Django Admin：`started_at`、`completed_at`、`records_processed`、`error_message` 只读，禁止手动新增，删除权限仅超级管理员。
 
-重复定义的核实结论：
+重复定义的核实结论（重构后现状）：
 
-- `BKTModule/migration_models.py` 中另有一个 `MigrationHistory`，字段、`choices`、`db_table='bkt_migration_history'`、`Meta.ordering` 与 `models.py` 中的定义完全一致。
-- 全仓库检索 `migration_models` 没有任何 import；`INSTALLED_APPS` 注册的是 `BKTModule.apps.BktmoduleConfig`（`name='BKTModule'`），Django 只导入 `BKTModule/models.py` 完成模型注册，`migration_models.py` 不会被加载。
-- 迁移 `0001_initial.py` 只创建一次该表，`admin.py` 与 `data_migration.py` 均从 `.models` 导入 `MigrationHistory`。因此当前运行态以 `models.py` 中的注册模型为准，`migration_models.py` 是未被使用的死代码。
-- 风险：如果后续有人在代码中导入 `BKTModule.migration_models.MigrationHistory`，Django 会对同一 `app_label + model_name`（以及同一 `db_table`）重复注册模型，触发重复注册告警/模型冲突，且两个类后续各自演化会造成表结构与迁移状态分叉。重构时应该删除 `migration_models.py`，或改为从 `models.py` 重新导出（`from .models import MigrationHistory`）。
+- 基线 `bktModule/migration_models.py` 中另有一个 `MigrationHistory`，字段、`choices`、`db_table='bkt_migration_history'`、`Meta.ordering` 与 `models.py` 中的定义完全一致。
+- 全仓库检索 `migration_models` 没有任何 import；`INSTALLED_APPS` 注册的是 `bktModule.apps.BktModuleConfig`（`name='bktModule'`，`label='BKTModule'`，可保留 `BktmoduleConfig` 别名），Django 只导入 `bktModule/models.py` 完成模型注册，`migration_models.py` 不会被加载。
+- 迁移 `0001_initial.py` 只创建一次该表，`admin.py` 与 `data_migration.py` 均从 `.models` 导入 `MigrationHistory`。该文件在模块化重构中已**删除**，现仅 `models.py` 一处定义。
+- 风险结论：原“若被 import 会重复注册模型”的风险已随文件删除消除；若后续重新引入同名模型副本需避免再次分叉。
 
 ### 4.6 模板、后台管理与命令清单
 
-模板清单（`BKTModule/templates/`）：
+模板清单（`bktModule/templates/`）：
 
 | 文件 | 用途 |
 | --- | --- |
@@ -330,9 +332,9 @@ sequenceDiagram
 | `js_files/message_notifier.js` | 空文件（0 行），模板中没有引用 |
 
 - 模板中的上述路径与当前路由不一致（当前页面/接口路径见 §6），其中 `/user/current/` 在 `userManageModule/urls.py` 中不存在，前端会走 `catch` 分支把当前用户角色默认置为 `1`；班级看板拼接的 `/bkt/class/<id>/analytics/` 也少了复数 `classes`。这些属于前端遗留问题，已在 §8 登记。
-- 主导航（`IntelligentHomeworkGradingSystem/templates/backend_sys_base_page.html`）在 `user_attribute >= 2` 时展示“知识追踪分析”菜单：`bkt:student_dashboard`、`dkt_app:my_mastery`、`bkt:class_dashboard`（`>= 2`）、`bkt:kp_parameters`（`>= 3`，模板中把 `kp_id` 硬编码为 `1`）。
-- Django Admin（`BKTModule/admin.py`）注册了全部 5 个模型，均无额外批量动作。
-- 管理命令：`BKTModule` 下不存在 `management/commands/` 目录，命令清单为空。项目中现有的管理命令集中在 `dkt_app`（`train_dkt`、`test_dkt_prediction`、`create_test_data`）与 `questionManageModule`（`import_questions`），均不属于 BKT。
+- 主导航（`IntelligentHomeworkGradingSystem/templates/backend_sys_base_page.html`）在 `user_attribute >= 2` 时展示“知识追踪分析”菜单：`bkt:student_dashboard`、`dkt:my_mastery`、`bkt:class_dashboard`（`>= 2`）、`bkt:kp_parameters`（`>= 3`，模板中把 `kp_id` 硬编码为 `1`）。
+- Django Admin（`bktModule/admin.py`）注册了全部 5 个模型，均无额外批量动作。
+- 管理命令：`bktModule` 下不存在 `management/commands/` 目录，命令清单为空。项目中现有的管理命令集中在 `dktModule`（`train_dkt`、`test_dkt_prediction`、`create_test_data`）与 `questionManageModule`（`import_questions`），均不属于 BKT。
 
 ---
 
@@ -370,15 +372,15 @@ erDiagram
 
 迁移说明：
 
-- `BKTModule/migrations/0001_initial.py`：依赖 `questionManageModule.0013_subject_authorized_students` 与 `AUTH_USER_MODEL`，一次创建上述 5 张表；其中 `BKTClassAnalytics` 的 `unique_together` 为 `('class_identifier', 'knowledge_point')`。
-- `BKTModule/migrations/0002_alter_bktclassanalytics_unique_together.py`：依赖 `BKTModule.0001_initial` 与 `questionManageModule.0014_alter_scoringpoint_options`；先清理重复行再修改唯一约束为 `('class_identifier', 'class_type', 'knowledge_point')`。该文件头部注释写的是 `Generated by Django 6.0.6`，与项目实际 Django 4.2.21 不一致，属于生成环境注记问题，不影响迁移内容。
+- `bktModule/migrations/0001_initial.py`：依赖 `questionManageModule.0013_subject_authorized_students` 与 `AUTH_USER_MODEL`，一次创建上述 5 张表；其中 `BKTClassAnalytics` 的 `unique_together` 为 `('class_identifier', 'knowledge_point')`。
+- `bktModule/migrations/0002_alter_bktclassanalytics_unique_together.py`：依赖 `BKTModule.0001_initial`（`BKTModule` 为历史 `app_label`，下同）与 `questionManageModule.0014_alter_scoringpoint_options`；先清理重复行再修改唯一约束为 `('class_identifier', 'class_type', 'knowledge_point')`。该文件头部注释写的是 `Generated by Django 6.0.6`，与项目实际 Django 4.2.21 不一致，属于生成环境注记问题，不影响迁移内容。
 - `tests/test_migrations.py` 守护“有模型的本地 App 必须有 `migrations` 包”与“模型改动必须已生成迁移”，BKT 的 5 张表已被覆盖。
 
 ---
 
 ## 6. 接口
 
-完整路由清单与 `API-*` 编号见 [DOC-08](./08-api-spec.md)；本篇只列出 BKT 相关路由、视图与权限。页面路由挂载在 `/bkt/`（`BKTModule/urls.py`，`app_name = 'bkt'`），JSON 接口挂载在 `/api/v1/`（`BKTModule/api_urls.py`，`app_name = 'bkt_api'`，随 `api/v1/urls.py` 聚合）。
+完整路由清单与 `API-*` 编号见 [DOC-08](./08-api-spec.md)；本篇只列出 BKT 相关路由、视图与权限。页面路由挂载在 `/bkt/`（`bktModule/urls.py`，`app_name = 'bkt'`），JSON 接口挂载在 `/api/v1/`（`bktModule/api_urls.py`，`app_name = 'bkt_api'`，随 `apiModule/v1/urls.py` 聚合）。
 
 ### 6.1 页面与管理系统接口（Session）
 
@@ -424,7 +426,7 @@ erDiagram
 - 参数与迁移：`/bkt/knowledge-points/<int:kp_id>/parameters/` 与 `/bkt/maintenance/migrate/` 要求 `user_attribute >= 3`；Django Admin 的 `MigrationHistoryAdmin` 禁止新增，删除仅限 `is_superuser`。
 - 预测接口两个版本都只要求登录/JWT，没有校验学生归属或角色。
 - 两个学习事件接口（`/bkt/learning-events/`、`/api/v1/learning-events/`）没有 `login_required` 或 `jwt_login_required`；`REST_FRAMEWORK` 未配置 `DEFAULT_PERMISSION_CLASSES`，因此 DRF 默认允许匿名访问。注意 `REST_FRAMEWORK.DEFAULT_AUTHENTICATION_CLASSES` 同时包含 `SessionAuthentication`，携带有效 Session Cookie 的请求仍会触发 CSRF 校验。这是一个待修复的鉴权缺口。
-- 编码约定上 `BKTModule/views.py` 导入了 `admin_required`、`csrf_exempt`、`method_decorator`、`JsonResponse`、`json` 但未使用，权限均通过手工比较 `request.user.user_attribute` 实现。
+- 编码约定上（基线）`bktModule/views.py` 导入了 `admin_required`、`csrf_exempt`、`method_decorator`、`JsonResponse`、`json` 但未使用；重构后视图拆入 `views/pages.py` 与 `views/api.py`，未使用导入已清理，权限均通过手工比较 `request.user.user_attribute` 实现。
 
 ### 7.2 事务边界
 
@@ -437,7 +439,7 @@ erDiagram
 
 ### 7.3 异常与降级
 
-- 批改链路对 BKT 的隔离有三层：模块级 `try/except ImportError`（`BKTService = None`）、`problem.knowledge_points.exists()` 前置判断、每个知识点独立的 `try/except Exception`。任一层失败都不影响 `Submission` 状态与分数，也不影响 `MasteryService` 的执行。
+- 批改链路对 BKT 的隔离有三层：函数内惰性导入的 `try/except ImportError`（`BKTService = None`，基线为模块级，现位于 `gradingModule/services/grading_pipeline.py`）、`problem.knowledge_points.exists()` 前置判断、每个知识点独立的 `try/except Exception`。任一层失败都不影响 `Submission` 状态与分数，也不影响 `MasteryService` 的执行。
 - `BKTService.process_learning_event` 自身捕获异常后记录日志并重新抛出，事务回滚；对批改 Worker 而言由上层吞掉，对 HTTP 调用方由视图转成 500。
 - `BKTEngine.update_mastery_probability` 内部捕获异常并返回当前概率，但由于参数校验在构造函数中执行，非法参数不会走到该兜底。
 - `BKTService.predict_student_performance` 捕获 `BKTStudentState.DoesNotExist` 与 `BKTKnowledgeModel.DoesNotExist`，按“无记录”返回零值与 `low` 置信度。
@@ -463,19 +465,19 @@ erDiagram
    - 记录中的 `student_count` 是班级学生总数而非在该知识点上有状态的学生数；
    - 两个分析视图查询 `BKTClassAnalytics` 时未带 `class_type`，未来同时存在同标识符的 `GRADE`/`CLASS` 记录时会混在一起返回。
 7. **唯一约束演进已落地（已修复）**：迁移 `0002` 已把 `BKTClassAnalytics` 的 `unique_together` 改为 `(class_identifier, class_type, knowledge_point)`，并清理历史重复行；与模型 `Meta` 一致。迁移文件头部的 Django 版本注记（`6.0.6`）与项目 4.2.21 不符，仅属注记问题。
-8. **`MigrationHistory` 重复定义（仍成立）**：`BKTModule/migration_models.py` 与 `models.py` 各定义一次，同一 `db_table='bkt_migration_history'`；`migration_models.py` 全仓库无 import、未被 Django 注册，实际以 `models.py` 为准。若未来被导入可能造成重复模型注册与结构分叉，重构时应该删除或改为重导出。
+8. **`MigrationHistory` 重复定义（重构后已消除）**：基线 `bktModule/migration_models.py` 与 `models.py` 各定义一次；`migration_models.py` 已删除，现仅 `models.py` 定义（`db_table='bkt_migration_history'`），重复注册风险消除。
 9. **前端模板与路由不一致（仍成立）**：`bkt_student_dashboard.html` 请求 `/bkt/student/<id>/profile/`（实际为 `/bkt/students/<int:student_id>/`）与不存在的 `/user/current/`；`bkt_class_dashboard.html` 请求 `/bkt/class/<id>/analytics/`（实际为 `/bkt/classes/<str:class_id>/analytics/`），跳转地址 `/bkt/student/?student_id=` 也不存在；主导航把 `bkt:kp_parameters` 的 `kp_id` 硬编码为 `1`；`templates/js_files/message_notifier.js` 为空文件且无模板引用。班级看板 JS 期望每条记录包含 `student_id`/`student_name` 等学生级字段，而后端接口返回的是知识点级聚合，字段不匹配。
 10. **鉴权缺口（仍成立）**：`/bkt/learning-events/` 与 `/api/v1/learning-events/` 两个写接口无认证装饰器，DRF 默认允许匿名访问；预测接口不校验学生归属；画像接口允许教师/管理员查看任意学生而不限于任教班级。
 11. **时间展示未转本地时区（仍成立）**：`wx_student_kp_state`、`wx_student_kp_traces` 直接 `strftime` 输出库内 UTC 时间，未调用 `timezone.localtime`，与全局“展示层转 Asia/Shanghai”约定不一致。
-12. **与 `StudentMastery` 的关系（旧描述已过期）**：`BKTModule/README.md` 写“替代原有的掌握度计算”，与代码不符。实际是并存关系：`gradingModule/tasks.py` 在批改完成后先调用 `MasteryService.update_mastery_after_grading` 更新 `StudentMastery`（1–5 分制，TBL-013），再调用 `BKTService.process_learning_event` 更新 BKT（0–1 概率，TBL-017 ~ TBL-019）；两套数据独立存储、互不写入，读取入口也相互独立：BKT 画像与预测只读 `BKTKnowledgeModel` / `BKTStudentState` / `LearningTrace`；`StudentMastery` 由 `gradingModule/analysis_logic.py` 写入，并被 `questionManageModule/views.py` 读取。
+12. **与 `StudentMastery` 的关系（旧描述已过期）**：`BKTModule/README.md` 写“替代原有的掌握度计算”，与代码不符。实际是并存关系：`gradingModule` 在批改完成后（`services/grading_pipeline.py`，`tasks.py` 为薄入口）先调用 `MasteryService.update_mastery_after_grading` 更新 `StudentMastery`（1–5 分制，TBL-013），再调用 `BKTService.process_learning_event` 更新 BKT（0–1 概率，TBL-017 ~ TBL-019）；两套数据独立存储、互不写入，读取入口也相互独立：BKT 画像与预测只读 `BKTKnowledgeModel` / `BKTStudentState` / `LearningTrace`；`StudentMastery` 由 `gradingModule/services/mastery_service.py`（`analysis_logic.py` 为兼容 shim）写入，并被 `questionManageModule/services/stats_service.py` 读取。
 13. **`BKTModule/README.md` 已过时（已登记移除）**：其列出的 `/api/bkt/...` 路径与当前 `/bkt/...`、`/api/v1/...` 路由不符，按 DOC-00 第 10 节应移除，以本篇与 DOC-08 为准。
 14. **对 `docs/PROJECT_MEMORY.md` 相关内容的核对**：
     - “BKT 侧无需重训，但新增知识点后建议跑一次参数初始化”基本成立：BKT 没有 DKT 那种输入维度绑定，新增知识点不需要重训模型；参数行会在首次事件/参数查询时惰性创建默认值。但 `train_parameters_from_history` 只在知识点已有至少 10 条轨迹且至少 2 个序列时才会更新参数，否则会写入一条 `SUCCESS`、`records_processed=0` 的迁移记录，并不产生实际训练效果；该服务只能通过 shell 或管理员迁移接口调用，BKT 模块没有对应管理命令。
-    - 第 6 节 R8 “`BKTModule` 零测试”仍成立（`BKTModule` 下无 `tests.py`，`tests/` 中也没有 BKT 行为测试，仅有 `tests/test_migrations.py` 的迁移健康检查）。
+    - 第 6 节 R8 “`bktModule` 零测试”仍成立（`bktModule` 下无 `tests.py`，`tests/` 中也无 BKT 行为测试；重构后 `tests/` 增至 7 个模块（共 57 个测试方法），BKT 相关仍仅有 `tests/test_migrations.py` 的迁移健康检查与命名/架构守卫）。
     - 第 2.5 节“学情统计类数据一致性要求高，暂不缓存”仍成立：BKT 画像、班级分析均实时查库计算；只有画像强制刷新的 30 分钟频控写入 Django cache。
     - 第 2.3 节“改动这条链路时务必检查四处”中的“BKT 轨迹重复写入”依然是最需要防范的点（见第 1 条）。
 15. **级联删除影响（已核实代码）**：`KnowledgePoint` 或 `User` 删除时，`BKTKnowledgeModel`、`LearningTrace`、`BKTStudentState`、`BKTClassAnalytics` 均按 `CASCADE` 一并删除；`LearningTrace.submission_id` 不是外键，删除 `Submission` 不会清理对应轨迹，会留下悬空的 `submission_id`。
-16. **`BKTModule` 零测试**：模块没有单元测试，BKT 更新算法、去重、班级分析回归依赖人工验证；`tests/` 仅保护迁移完整性。
+16. **`bktModule` 零测试**：模块没有单元测试，BKT 更新算法、去重、班级分析回归依赖人工验证；`tests/` 仅保护迁移完整性与命名/架构守卫，无 BKT 行为测试。
 
 ---
 
@@ -485,7 +487,7 @@ erDiagram
 - 数据表：[DOC-02 数据表字典](./02-data-model.md) 中的 [TBL-017 BKTKnowledgeModel](./02-data-model.md#tbl-017-bktknowledgemodel)、[TBL-018 LearningTrace](./02-data-model.md#tbl-018-learningtrace)、[TBL-019 BKTStudentState](./02-data-model.md#tbl-019-bktstudentstate)、[TBL-020 BKTClassAnalytics](./02-data-model.md#tbl-020-bktclassanalytics)、[TBL-021 MigrationHistory](./02-data-model.md#tbl-021-migrationhistory)。
 - 关联卷：[DOC-04 题库与知识点](./04-question-bank.md)（`KnowledgePoint`、`StudentMastery`）、[DOC-05 作业与批改](./05-assignment-and-grading.md)（`Submission`、`is_correct`、批改链路）、[DOC-07 DKT 与推荐](./07-dkt-and-recommendation.md)（对比 DKT）、[DOC-08 接口规范](./08-api-spec.md)（全量路由）。
 - 背景文档：[PROJECT_MEMORY](../PROJECT_MEMORY.md)、[URL_SPEC](../URL_SPEC.md)。
-- 代码目录：[BKTModule](../../BKTModule/)、[BKTModule/bkt_engine.py](../../BKTModule/bkt_engine.py)、[BKTModule/services.py](../../BKTModule/services.py)、[BKTModule/data_migration.py](../../BKTModule/data_migration.py)、[BKTModule/views.py](../../BKTModule/views.py)、[BKTModule/models.py](../../BKTModule/models.py)、[BKTModule/migrations](../../BKTModule/migrations/)、[BKTModule/templates](../../BKTModule/templates/)、[gradingModule/tasks.py](../../gradingModule/tasks.py)。
+- 代码目录：[bktModule](../../bktModule/)、[bktModule/bkt_engine.py](../../bktModule/bkt_engine.py)、[bktModule/services/](../../bktModule/services/)（`__init__.py` 的 `BKTService` 门面与 `state.py`、`profile.py`、`analytics.py`）、[bktModule/data_migration.py](../../bktModule/data_migration.py)、[bktModule/views/](../../bktModule/views/)（`pages.py`、`api.py`）、[bktModule/models.py](../../bktModule/models.py)、[bktModule/migrations](../../bktModule/migrations/)、[bktModule/templates](../../bktModule/templates/)、[gradingModule/services/grading_pipeline.py](../../gradingModule/services/grading_pipeline.py)、[gradingModule/tasks.py](../../gradingModule/tasks.py)。
 
 ---
 

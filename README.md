@@ -15,14 +15,22 @@
 ## 项目结构
 
 ```
+├── coreModule/             # 共享内核（上传、日志、兼容响应、事件）
 ├── userManageModule/       # 用户管理模块
 ├── questionManageModule/   # 题目管理模块
 ├── gradingModule/          # 批改模块
 ├── assignmentAndClassModule/ # 作业与班级模块
-├── BKTModule/              # 贝叶斯知识追踪模块
-├── dkt_app/                # 深度知识追踪模块
+├── bktModule/              # 贝叶斯知识追踪模块
+├── dktModule/              # 深度知识追踪模块
+├── apiModule/              # /api/v1/ JSON 路由聚合
+├── tests/                  # 路由/迁移/越权/架构/命名守护测试
+├── docs/                   # 设计文档（见 docs/design/10-modularization.md）
 └── IntelligentHomeworkGradingSystem/  # 项目配置
 ```
+
+> 模块命名约定：业务模块使用小驼峰 + `Module` 后缀（如 `userManageModule`、`dktModule`）。
+> `bktModule` 的 Django `app_label` 仍保留历史值 `BKTModule` 以兼容既有迁移与 `django_migrations`，请勿修改。
+> 模块内部按 `views/`（参数解析与响应）、`services/`（业务/事务）、`selectors.py`（只读查询）分层。
 
 ## 运行方法
 
@@ -62,7 +70,7 @@ python deploy.py prod --workers 4           # 生产模式：collectstatic + Cel
 
 ### 首次准备
 
-1. **Python 3.10 / 3.11**（3.12 起 `settings.py` 里的 distutils 导入会失败）
+1. **Python 3.10 / 3.11**（项目按这两个版本验证；3.12+ 尚未验证）
 2. **安装依赖**
 
    ```bash

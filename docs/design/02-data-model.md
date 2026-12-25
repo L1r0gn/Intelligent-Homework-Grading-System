@@ -57,8 +57,8 @@
 - `AUTH_USER_MODEL = 'userManageModule.User'`，用户表为 `userManageModule_user`。
 - `DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'`，所有模型主键为 `BigAutoField`。
 - `TIME_ZONE = 'Asia/Shanghai'`、`USE_TZ = True`：数据库内时间按 UTC 存储，展示层转换。
-- `INSTALLED_APPS` 含 6 个业务 App：`userManageModule`、`questionManageModule`、`gradingModule`、`assignmentAndClassModule`、`BKTModule`、`dkt_app`，以及 Django 内置 `admin`、`auth`、`contenttypes`、`sessions`、`messages`、`staticfiles`。
-- 6 个业务 App 中，`dkt_app` 不含 Django ORM 模型（`dkt_app/models.py` 的两个类均为 `torch.nn.Module`），因此不产生业务表与迁移。
+- `INSTALLED_APPS` 含 6 个业务 App：`userManageModule`、`questionManageModule`、`gradingModule`、`assignmentAndClassModule`、`bktModule`、`dktModule`，以及 Django 内置 `admin`、`auth`、`contenttypes`、`sessions`、`messages`、`staticfiles`。其中 `bktModule` 的 AppConfig `label` 保留历史值 `BKTModule`（历史迁移与 `django_migrations` 使用），见 [DOC-10](./10-modularization.md)。
+- 6 个业务 App 中，`dktModule` 不含 Django ORM 模型（`dktModule/models.py` 的两个类均为 `torch.nn.Module`），因此不产生业务表与迁移。
 
 ### 3.3 表清单总览
 
@@ -68,8 +68,8 @@
 | `questionManageModule` | TBL-004 ~ TBL-013 | 10 | 科目、知识点、题型、标签、题目内容、答案、得分点、附件、题目、学生掌握度；另有 3 张 M2M 中间表（M2M-04 ~ M2M-06） |
 | `assignmentAndClassModule` | TBL-014 ~ TBL-015 | 2 | 作业、学生作业状态 |
 | `gradingModule` | TBL-016 | 1 | 做题提交 |
-| `BKTModule` | TBL-017 ~ TBL-021 | 5 | BKT 参数、学习轨迹、学生状态、班级分析、迁移历史 |
-| `dkt_app` | 无 | 0 | PyTorch 神经网络模型，不是数据表，见 DOC-07 |
+| `bktModule`（AppConfig `label` 保留 `BKTModule`） | TBL-017 ~ TBL-021 | 5 | BKT 参数、学习轨迹、学生状态、班级分析、迁移历史 |
+| `dktModule` | 无 | 0 | PyTorch 神经网络模型，不是数据表，见 DOC-07 |
 | 合计 | TBL-001 ~ TBL-021 | 21 | 不含 6 张 M2M 中间表与 7 张 Django 内置表 |
 
 ### 3.4 表名与字段类型推导约定
@@ -183,11 +183,11 @@ erDiagram
 - `LearningTrace` 记录学生 × 知识点的每次答题结果，`student`、`knowledge_point` 均 `CASCADE`，反向均为 `learning_traces`；`submission_id` 只是普通整数，无外键约束。
 - `BKTStudentState` 记录学生 × 知识点的实时掌握概率，`(student, knowledge_point)` 唯一；`update_from_outcome` 负责按 BKT 参数更新概率与统计。
 - `BKTClassAnalytics` 按 `(class_identifier, class_type, knowledge_point)` 唯一聚合班级/年级统计；`class_identifier` 不指向 `className`，服务层 `class_type='CLASS'` 时按 `className.code` 查找班级，`class_type='GRADE'` 时作为年级标识。
-- `MigrationHistory` 独立记录 BKT 数据迁移历史，与任何业务表无外键关系；在 `BKTModule/models.py` 与 `BKTModule/migration_models.py` 各定义一次，映射同一表 `bkt_migration_history`（见附录 C）。
+- `MigrationHistory` 独立记录 BKT 数据迁移历史，与任何业务表无外键关系；基线在 `bktModule/models.py` 与 `bktModule/migration_models.py` 各定义一次，映射同一表 `bkt_migration_history`（重构后 `migration_models.py` 已删除，见附录 C）。
 
-#### 4.2.5 dkt_app（非数据表）
+#### 4.2.5 dktModule（非数据表）
 
-`dkt_app/models.py` 定义 `DKTModel` 与 `DKT` 两个 `torch.nn.Module`（GRU 深度知识追踪网络），不是 Django 模型，不注册表、不产生迁移；模型结构与训练/推理见 [DOC-07](./07-dkt-and-recommendation.md)。
+`dktModule/models.py` 现为兼容 shim，实际 `DKTModel` 与 `DKT` 定义于 `dktModule/ml/network.py`（两个 `torch.nn.Module`，GRU 深度知识追踪网络），不是 Django 模型，不注册表、不产生迁移；模型结构与训练/推理见 [DOC-07](./07-dkt-and-recommendation.md)。
 
 ### 4.3 数据字典
 
@@ -842,8 +842,8 @@ erDiagram
 | 项 | 内容 |
 | --- | --- |
 | 模型类 | `BKTKnowledgeModel` |
-| 所属 App | `BKTModule` |
-| 源码 | `BKTModule/models.py` 的 `BKTKnowledgeModel` |
+| 所属 App | `bktModule`（AppConfig `label` 保留历史值 `BKTModule`） |
+| 源码 | `bktModule/models.py` 的 `BKTKnowledgeModel` |
 | 实际表名 | `bkt_knowledge_model` |
 | 主键 | `id`（`BigAutoField`） |
 | Meta 选项 | `verbose_name='BKT知识点模型'`；`verbose_name_plural='BKT知识点模型'`；`db_table='bkt_knowledge_model'`；`ordering` 未设置；`constraints` 无；`unique_together` 无；`indexes=[Index(fields=['knowledge_point']), Index(fields=['-updated_at'])]`（迁移名 `bkt_knowled_knowled_7a5636_idx`、`bkt_knowled_updated_06facb_idx`） |
@@ -873,7 +873,7 @@ erDiagram
 - 枚举：无；四个概率参数与 `decay_factor` 的 0–1 范围为算法约定，数据库无 CHECK 约束。
 - `to_dict()` 返回 `{'p_L0', 'p_T', 'p_G', 'p_S', 'decay_factor'}` 五个键，供 `BKTEngine` 与 `BKTStudentState.update_from_outcome` 使用。
 - `__str__` 返回 `BKT模型-{knowledge_point.name}`。
-- `BKTModule/migration_models.py` 未重复定义本模型；本模型仅定义一次。
+- `bktModule/migration_models.py`（重构后已删除）未重复定义本模型；本模型仅定义一次。
 
 ### TBL-018 LearningTrace
 
@@ -882,8 +882,8 @@ erDiagram
 | 项 | 内容 |
 | --- | --- |
 | 模型类 | `LearningTrace` |
-| 所属 App | `BKTModule` |
-| 源码 | `BKTModule/models.py` 的 `LearningTrace` |
+| 所属 App | `bktModule`（AppConfig `label` 保留历史值 `BKTModule`） |
+| 源码 | `bktModule/models.py` 的 `LearningTrace` |
 | 实际表名 | `bkt_learning_trace` |
 | 主键 | `id`（`BigAutoField`） |
 | Meta 选项 | `verbose_name='学习轨迹记录'`；`verbose_name_plural='学习轨迹记录'`；`db_table='bkt_learning_trace'`；`ordering=['-attempt_time']`；`constraints` 无；`unique_together` 无；`indexes=[Index(fields=['student','knowledge_point']), Index(fields=['-attempt_time']), Index(fields=['knowledge_point','outcome'])]`（迁移名 `bkt_learnin_student_2b3904_idx`、`bkt_learnin_attempt_77d85c_idx`、`bkt_learnin_knowled_388b73_idx`） |
@@ -922,8 +922,8 @@ erDiagram
 | 项 | 内容 |
 | --- | --- |
 | 模型类 | `BKTStudentState` |
-| 所属 App | `BKTModule` |
-| 源码 | `BKTModule/models.py` 的 `BKTStudentState` |
+| 所属 App | `bktModule`（AppConfig `label` 保留历史值 `BKTModule`） |
+| 源码 | `bktModule/models.py` 的 `BKTStudentState` |
 | 实际表名 | `bkt_student_state` |
 | 主键 | `id`（`BigAutoField`） |
 | Meta 选项 | `verbose_name='学生BKT状态'`；`verbose_name_plural='学生BKT状态'`；`db_table='bkt_student_state'`；`ordering` 未设置；`constraints` 无；`unique_together=('student','knowledge_point')`；`indexes=[Index(fields=['student','knowledge_point']), Index(fields=['-mastery_probability']), Index(fields=['-last_updated'])]`（迁移名 `bkt_student_student_74cb8b_idx`、`bkt_student_mastery_f32426_idx`、`bkt_student_last_up_9f5120_idx`） |
@@ -962,8 +962,8 @@ erDiagram
 | 项 | 内容 |
 | --- | --- |
 | 模型类 | `BKTClassAnalytics` |
-| 所属 App | `BKTModule` |
-| 源码 | `BKTModule/models.py` 的 `BKTClassAnalytics` |
+| 所属 App | `bktModule`（AppConfig `label` 保留历史值 `BKTModule`） |
+| 源码 | `bktModule/models.py` 的 `BKTClassAnalytics` |
 | 实际表名 | `bkt_class_analytics` |
 | 主键 | `id`（`BigAutoField`） |
 | Meta 选项 | `verbose_name='班级BKT分析'`；`verbose_name_plural='班级BKT分析'`；`db_table='bkt_class_analytics'`；`ordering` 未设置；`constraints` 无；`unique_together=('class_identifier','class_type','knowledge_point')`（迁移 0002 由 `('class_identifier','knowledge_point')` 改为三元组）；`indexes=[Index(fields=['class_identifier','class_type']), Index(fields=['knowledge_point']), Index(fields=['-calculated_at'])]`（迁移名 `bkt_class_a_class_i_668d7a_idx`、`bkt_class_a_knowled_7c7d73_idx`、`bkt_class_a_calcula_88fff4_idx`） |
@@ -1000,9 +1000,9 @@ erDiagram
 
 | 项 | 内容 |
 | --- | --- |
-| 模型类 | `MigrationHistory`（在 `BKTModule/models.py` 与 `BKTModule/migration_models.py` 各定义一次） |
-| 所属 App | `BKTModule` |
-| 源码 | `BKTModule/models.py` 的 `MigrationHistory`（注册模型）；`BKTModule/migration_models.py` 的 `MigrationHistory`（同结构副本，未被导入） |
+| 模型类 | `MigrationHistory`（重构后仅定义于 `bktModule/models.py`；基线另在 `bktModule/migration_models.py` 有一份已删除） |
+| 所属 App | `bktModule`（AppConfig `label` 保留历史值 `BKTModule`） |
+| 源码 | `bktModule/models.py` 的 `MigrationHistory`（注册模型；基线 `bktModule/migration_models.py` 的同结构副本已删除） |
 | 实际表名 | `bkt_migration_history` |
 | 主键 | `id`（`BigAutoField`） |
 | Meta 选项 | `verbose_name='迁移历史'`；`verbose_name_plural='迁移历史'`；`db_table='bkt_migration_history'`；`ordering=['-started_at']`；`constraints` 无；`unique_together` 无；`indexes` 无 |
@@ -1026,11 +1026,11 @@ erDiagram
 
 **枚举与业务规则**
 
-- 枚举 `MIGRATION_TYPES`：`INITIAL` 初始数据迁移、`PARAMETER_UPDATE` 参数更新、`DATA_CLEANUP` 数据清理、`MODEL_CHANGE` 模型变更；当前 `BKTModule/data_migration.py` 仅使用 `INITIAL` 与 `PARAMETER_UPDATE`，其余取值为预留。
+- 枚举 `MIGRATION_TYPES`：`INITIAL` 初始数据迁移、`PARAMETER_UPDATE` 参数更新、`DATA_CLEANUP` 数据清理、`MODEL_CHANGE` 模型变更；当前 `bktModule/data_migration.py` 仅使用 `INITIAL` 与 `PARAMETER_UPDATE`，其余取值为预留。
 - 枚举 `status`：`PENDING` 待处理、`RUNNING` 进行中、`SUCCESS` 成功、`FAILED` 失败；默认 `PENDING`。
 - 使用方式：`BKTDataMigrationService` 与 `BKTParameterInitializationService` 创建记录时置 `RUNNING`，成功后写 `SUCCESS`、`records_processed`、`completed_at`，失败后写 `FAILED`、`error_message`、`completed_at`。
 - `__str__` 返回 `{migration_type} - {status}`。
-- 重复定义：`BKTModule/migration_models.py` 中的同名模型字段与 Meta 当前与 `models.py` 完全一致，但 `migration_models.py` 未被 `models.py`、`admin.py`、`data_migration.py` 或任何视图导入，Django 不会注册；只有 `models.py` 中的版本对应迁移 `0001_initial` 与后台注册。详见附录 C。
+- 重复定义（历史）：基线 `bktModule/migration_models.py` 中的同名模型字段与 Meta 与 `models.py` 完全一致，但未被任何模块导入，Django 不会注册；重构后该文件已删除，仅保留 `models.py` 中的版本（对应迁移 `0001_initial` 与后台注册）。详见附录 C。
 
 ### 4.4 迁移说明
 
@@ -1042,8 +1042,8 @@ erDiagram
 | `questionManageModule` | 14 | 0001 ~ 0014；关系反转、知识点/掌握度/授权学生；无 RunPython 数据迁移 |
 | `gradingModule` | 5 | 0001 ~ 0005；0004 状态归一化与 0005 占位图清理为 RunPython 数据迁移 |
 | `assignmentAndClassModule` | 9 | 0001 ~ 0009；0009 清理重复行并加唯一约束为 RunPython 数据迁移 |
-| `BKTModule` | 2 | 0001 建表、0002 清理重复行并补 `class_type` 联合唯一，为 RunPython 数据迁移 |
-| `dkt_app` | 0 | 无 `migrations` 目录，无数据表 |
+| `bktModule`（`label='BKTModule'`） | 2 | 0001 建表、0002 清理重复行并补 `class_type` 联合唯一，为 RunPython 数据迁移 |
+| `dktModule` | 0 | 无 `migrations` 目录，无数据表 |
 | 合计 | 47 | 4 个数据迁移文件（grading 0004、grading 0005、assignment 0009、BKT 0002），其余为结构迁移 |
 
 #### 4.4.1 userManageModule
@@ -1076,11 +1076,12 @@ erDiagram
 - `0008` 增加 `Assignment.custom_prompt`。
 - `0009_alter_assignmentstatus_options_and_more`（数据迁移 + 约束）：先执行 `dedupe_assignment_status`，按 `(assignment_id, student_id)` 找出重复组，优先保留已有 `submission_id` 的行，否则保留按 `submitted_at`、`id` 倒序的第一行，其余删除（无外键指向 `AssignmentStatus`）；随后 `AddConstraint` 建立 `UniqueConstraint(fields=('assignment','student'), name='uniq_assignmentstatus_assignment_student')`；反向为 `noop`（文件头标注由 Django 6.0.6 生成）；依赖 `gradingModule.0005` 与 `AUTH_USER_MODEL`。
 
-#### 4.4.5 BKTModule
+#### 4.4.5 bktModule（历史 `app_label` 保留 `BKTModule`）
 
 - `0001_initial` 一次创建 5 张表：`bkt_knowledge_model`、`bkt_learning_trace`、`bkt_student_state`、`bkt_class_analytics`、`bkt_migration_history`；其中 `BKTClassAnalytics` 初始 `unique_together=('class_identifier','knowledge_point')`；依赖 `questionManageModule.0013` 与 `AUTH_USER_MODEL`。
 - `0002_alter_bktclassanalytics_unique_together`（数据迁移 + 约束）：先按 `(class_identifier, class_type, knowledge_point_id)` 清理重复行，保留按 `calculated_at`、`id` 倒序的第一行；再把 `unique_together` 改为 `('class_identifier','class_type','knowledge_point')`；反向 `noop`；依赖 `questionManageModule.0014`（文件头标注由 Django 6.0.6 生成）。
-- 两个迁移文件均为结构迁移；`BKTModule/migration_models.py` 的重复 `MigrationHistory` 没有对应迁移。
+- 两个迁移文件均为结构迁移；基线 `bktModule/migration_models.py` 的重复 `MigrationHistory` 没有对应迁移（该文件重构后已删除）。
+- 该 App 的目录与 `name` 为 `bktModule`，AppConfig `label` 保留 `BKTModule`；迁移文件中的 `app_label`、依赖标识（如 `BKTModule.0001_initial`、`BKTModule.0002`）与数据库 `django_migrations` 记录均保持不变，不修改迁移文件内容与 `db_table`，本轮不生成新迁移（见 [DOC-10](./10-modularization.md)）。
 
 #### 4.4.6 跨 App 迁移依赖
 
@@ -1154,8 +1155,8 @@ erDiagram
 | 项 | 代码事实 | 影响 / 建议 |
 | --- | --- | --- |
 | 旧文档的用户表名 | `database_models.md` 写 `User` 表名为 `auth_user`；实际 `AUTH_USER_MODEL='userManageModule.User'`，表名为 `userManageModule_user`，主键 `BigAutoField` | 旧文档错误，以本卷与 DOC-00 为准 |
-| 旧文档的模型数量 | 旧文档写「18 个 Django ORM 模型 + 2 个 PyTorch 模型」；实际注册业务表 21 张（TBL-001 ~ TBL-021），`dkt_app` 两个类为 `nn.Module` 不是 ORM 模型 | 旧文档过期，见附录 C |
-| `MigrationHistory` 重复定义 | `BKTModule/models.py` 与 `BKTModule/migration_models.py` 各定义一次，字段与 Meta 当前一致，均映射 `bkt_migration_history`；`migration_models.py` 未被任何模块导入，Django 只注册 `models.py` 版本 | 两处定义有漂移风险；建议删除未被引用的副本或改为从 `models.py` 导入，记录到 DOC-06 与差异清单 |
+| 旧文档的模型数量 | 旧文档写「18 个 Django ORM 模型 + 2 个 PyTorch 模型」；实际注册业务表 21 张（TBL-001 ~ TBL-021），`dktModule` 两个类为 `nn.Module` 不是 ORM 模型 | 旧文档过期，见附录 C |
+| `MigrationHistory` 重复定义（已消除） | `bktModule/models.py` 与 `bktModule/migration_models.py` 基线各定义一次，字段与 Meta 一致，均映射 `bkt_migration_history`；`migration_models.py` 未被任何模块导入，Django 只注册 `models.py` 版本 | 重构后已删除 `migration_models.py`，重复注册/漂移风险消除 |
 | `AssignmentStatus` 历史字段 | 迁移 0007 移除 `status`、`score`、`answer_content`、`answer_data`、`feedback`、`choose_answer`；模型只保留 `assignment`、`submission`、`student`、`submitted_at`；「未提交」用纯常量 `NOT_SUBMITTED` 表示，无对应数据库列 | 旧代码或查询若仍按 `AssignmentStatus.status` 过滤会失效；状态统一读 `Submission.status`；`NOT_SUBMITTED` 仅用于展示/序列化 |
 | `AssignmentStatus.submission` 删除语义 | `ForeignKey(Submission, on_delete=CASCADE, null=True, blank=True)`；可空但删除提交时级联删除状态行 | 删除 `Submission` 会连带删除学生作业状态，可能造成作业状态丢失；按业务应避免删除已关联的提交，重构时评估 `SET_NULL` |
 | `Submission.status` 历史遗留与 DB 约束 | 当前 5 个取值仅由 `choices` 与类常量约束，无数据库 CHECK 约束；历史值由迁移 0004 归一化（`SUBMITTED→PENDING`、`ACCEPTED/WRONG_ANSWER→GRADED` 并补分数），`LEGACY_STATUS_ALIASES` 保留兼容映射；`normalize_status` 对未知值原样返回大写 | 数据库仍可写入任意字符串；筛选历史数据使用 `status_filter_values`；新代码不得写旧值 |
@@ -1197,8 +1198,8 @@ erDiagram
   - [questionManageModule/](../../questionManageModule/)（`models.py`、`migrations/`）
   - [assignmentAndClassModule/](../../assignmentAndClassModule/)（`models.py`、`migrations/`）
   - [gradingModule/](../../gradingModule/)（`models.py`、`migrations/`）
-  - [BKTModule/](../../BKTModule/)（`models.py`、`migration_models.py`、`data_migration.py`、`migrations/`）
-  - [dkt_app/](../../dkt_app/)（`models.py`，非数据表）
+  - [bktModule/](../../bktModule/)（`models.py`、`data_migration.py`、`migrations/`；`migration_models.py` 已删除）
+  - [dktModule/](../../dktModule/)（`models.py` 为 shim、`ml/network.py` 定义 PyTorch 模块，非数据表）
   - [IntelligentHomeworkGradingSystem/](../../IntelligentHomeworkGradingSystem/)（`settings.py`）
 
 ## 10. 修订记录
@@ -1239,8 +1240,8 @@ erDiagram
 | 项 | 旧文档 / 表象 | 代码事实 | 去向 |
 | --- | --- | --- | --- |
 | `User` 实际表名 | 根目录旧文档 `database_models.md` 写 `auth_user`（Django 默认） | `AUTH_USER_MODEL='userManageModule.User'`，表名 `userManageModule_user`；主键 `BigAutoField` | 本卷 TBL-001；DOC-03 |
-| 旧文档模型总数 | 旧文档写「18 个 Django ORM 模型 + 2 个 PyTorch 模型」 | 实际 21 张业务表（TBL-001 ~ TBL-021）；`dkt_app` 的 `DKTModel`、`DKT` 是 `torch.nn.Module`，不是数据库模型 | 本卷 3.3 与附录 C；DOC-07 |
-| `MigrationHistory` 重复定义 | 两个文件各有一个同名模型 | `BKTModule/models.py` 与 `BKTModule/migration_models.py` 字段、choices、Meta 完全一致，均映射 `bkt_migration_history`；`migration_models.py` 未被导入，Django 仅注册 `models.py` 版本；当前保持一致但存在漂移风险 | 本卷 TBL-021；DOC-06；99 差异清单 |
+| 旧文档模型总数 | 旧文档写「18 个 Django ORM 模型 + 2 个 PyTorch 模型」 | 实际 21 张业务表（TBL-001 ~ TBL-021）；`dktModule` 的 `DKTModel`、`DKT` 是 `torch.nn.Module`，不是数据库模型 | 本卷 3.3 与附录 C；DOC-07 |
+| `MigrationHistory` 重复定义（已消除） | 基线两个文件各有一个同名模型 | `bktModule/models.py` 与 `bktModule/migration_models.py` 字段、choices、Meta 一致，均映射 `bkt_migration_history`；重构后 `migration_models.py` 已删除，Django 仅注册 `models.py` 版本 | 本卷 TBL-021；DOC-06；99 差异清单 |
 | `ScoringPoint` 关系与排序 | 旧文档列 `ScoringPoint.problem` 外键与 `ordering=['problem','order']` | 迁移 0004 移除 `ScoringPoint.problem` 外键；`Problem.scoringPoint` 为 `Problem` 侧可空外键；迁移 0014 将 `ordering` 改为 `['order']` | 本卷 TBL-010、TBL-012 |
 | `Answer` / `ProblemContent` / `ProblemAttachment` 关系 | 旧文档未记录 0004 的关系反转与 0008 的再次调整 | 迁移 0004 反转关系，0008 移除 `ProblemContent.problem`；当前均为 `Problem` 侧可空外键（`SET_NULL`） | 本卷 TBL-008、TBL-009、TBL-011、TBL-012 |
 | `BKTClassAnalytics` 唯一约束 | 旧文档写 `unique_together = ('class_identifier', 'knowledge_point')` | 迁移 0002 已改为 `('class_identifier', 'class_type', 'knowledge_point')` 并先清理重复行 | 本卷 TBL-020；DOC-06 |
@@ -1249,7 +1250,7 @@ erDiagram
 | `userManageModule` squash 迁移 | 目录同时存在 `0001_initial.py` 与 `0001_initial_squashed_0014_*.py`，编号 0002 ~ 0014 也在 | squash 文件 `replaces` 覆盖 0001 ~ 0014；0015、0016 以 squash 为依赖；原文件保留供旧库识别，不能贸然删除 | 本卷 4.4.1、4.4.6 |
 | 迁移依赖引用被替换节点 | `questionManageModule.0013` 的依赖写 `('userManageModule', '0001_initial')` | `0001_initial` 已被 squash 文件 `replaces`；Django 加载器按 squash 替换关系解析依赖，保留原文件是解析前提 | 本卷 4.4.6 |
 | 迁移文件生成版本 | 项目基于 Django 4.2.21 | `questionManageModule.0014`、`gradingModule.0005`、`assignmentAndClassModule.0009`、`BKTModule.0002` 文件头标注由 Django 6.0.6 生成 | 本卷 4.4；重构前确认/统一工具链 |
-| `dkt_app` 模型 | 旧文档把 `DKTModel`/`DKT` 写在数据库模型文档中 | 二者为 `torch.nn.Module`（当前实现含 `interaction_emb`、双层 GRU、`score` 线性层等，旧文档的简化结构已过期）；无 Django 表、无迁移、无 `migrations` 目录 | DOC-07 |
+| `dktModule` 模型 | 旧文档把 `DKTModel`/`DKT` 写在数据库模型文档中 | 二者为 `torch.nn.Module`（当前实现含 `interaction_emb`、双层 GRU、`score` 线性层等，旧文档的简化结构已过期）；无 Django 表、无迁移、无 `migrations` 目录 | DOC-07 |
 | `LearningTrace` 关联提交 | 字段名 `submission_id` 容易被误认为外键 | 实际是 `PositiveIntegerField` 普通整数列，无外键/索引/唯一约束；`attempt_time` 的 `auto_now_add=True` 会覆盖迁移传入的历史时间 | 本卷 TBL-018、第 8 节；DOC-06 |
 | 命名与可空约定不一致 | 代码中 `className`（模型小写开头）、`Problem.scoringPoint`、`User.wx_nickName`、`LearningTrace.submission_id` 为驼峰/小写命名；部分文本字段 `null=True`，部分仅 `blank=True`；`ProblemTag.created_at` 的 `verbose_name` 误写「最新更新时间」；`Problem.got_points` 无业务引用 | 以代码为准，字段名与迁移保持一致；重构时统一命名与空值策略前需做兼容评估 | 本卷第 8 节；99 差异清单 |
 | 业务不变量缺少数据库约束 | 仅 `unique_together`、`UniqueConstraint`、`OneToOneField` 与外键为数据库级约束 | 无任何 `CheckConstraint`；状态枚举、难度、性别、角色、概率范围、`mastery_level` 1–5、`score` 范围均只靠应用层校验 | 本卷第 7、8 节 |

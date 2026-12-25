@@ -9,7 +9,6 @@ https://docs.djangoproject.com/en/4.2/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/4.2/ref/settings/
 """
-from distutils.cygwinccompiler import CONFIG_H_OK
 from pathlib import Path
 import os
 import pymysql
@@ -85,8 +84,8 @@ INSTALLED_APPS = [
     'questionManageModule.apps.QuestionmanagemoduleConfig',
     'gradingModule.apps.GradingmoduleConfig',
     'assignmentAndClassModule.apps.AssignmentandclassmoduleConfig',
-    'BKTModule.apps.BktmoduleConfig',
-    'dkt_app.apps.DktAppConfig',
+    'bktModule.apps.BktModuleConfig',
+    'dktModule.apps.DktModuleConfig',
     'rest_framework',
     'rest_framework_simplejwt',
 ]

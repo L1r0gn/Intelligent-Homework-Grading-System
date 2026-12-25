@@ -2,7 +2,6 @@ from datetime import timedelta
 
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDate
-from django.http import HttpResponse
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone
@@ -13,16 +12,7 @@ from questionManageModule.models import Problem
 from gradingModule.models import Submission
 from assignmentAndClassModule.models import Assignment, AssignmentStatus
 
-logging.basicConfig(
-    level=logging.DEBUG,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    filename="app.log"
-)
 logger = logging.getLogger(__name__)
-
-
-def helloWorld(request):
-    return HttpResponse("Hello World!")
 
 
 # 批改状态 -> 视觉色系（与页面 Badge 保持一致）
@@ -71,7 +61,7 @@ def _dashboard_scope(user):
 
 def _weak_knowledge_points(limit=5):
     """BKT 掌握度最低的知识点；BKT 表缺失或无数据时安静降级。"""
-    from BKTModule.models import BKTStudentState
+    from bktModule.models import BKTStudentState
 
     try:
         rows = (

@@ -44,7 +44,6 @@ REQUIRED_MODULES = [
     ('PIL', 'Pillow'),
     ('numpy', 'numpy'),
     ('torch', 'torch'),
-    ('pybloom_live', 'pybloom-live'),
 ]
 
 C_RESET = '\033[0m'
@@ -89,10 +88,10 @@ def header(title):
 def check_python():
     v = sys.version_info
     if v < (3, 10):
-        fail(f'Python {v.major}.{v.minor} 过低，本项目需要 3.10+（当前代码还依赖 distutils/audioop，3.12+ 也不可用）')
+        fail(f'Python {v.major}.{v.minor} 过低，本项目需要 3.10+')
         return False
     if v >= (3, 12):
-        fail(f'Python {v.major}.{v.minor} 不可用：settings.py 仍导入 distutils，3.12 起已被移除')
+        fail(f'Python {v.major}.{v.minor} 尚未验证：项目按 3.10 / 3.11 验证，请使用 3.10 或 3.11')
         return False
     ok(f'Python {v.major}.{v.minor}.{v.micro}  {PY}')
     return True
@@ -199,8 +198,7 @@ def check_redis():
 
 def check_migrations():
     """
-    只检查、不写文件。仓库 `.gitignore` 里有 */migrations/，新增迁移极易漏提交，
-    这里用 --check --dry-run 提前暴露「模型改了但没迁移」的情况。
+    只检查、不写文件。用 --check --dry-run 提前暴露「模型改了但没迁移」的情况。
     """
     r = subprocess.run(
         [PY, 'manage.py', 'makemigrations', '--check', '--dry-run'],
@@ -212,7 +210,7 @@ def check_migrations():
     warn('存在未生成的迁移（模型已改但缺少 migration 文件）：')
     for line in (r.stdout or r.stderr).strip().splitlines()[:8]:
         print('       ' + line, flush=True)
-    print('       修复：python manage.py makemigrations && git add -f <新迁移文件>', flush=True)
+    print('       修复：python manage.py makemigrations && git add <新迁移文件>', flush=True)
     return True  # 仅警告，不阻断启动
 
 
