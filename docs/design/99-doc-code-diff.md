@@ -154,7 +154,7 @@
 | --- | --- | --- |
 | 中 | `/api/v1/users/` 实为 Session 管理员 HTML 表单 `user_add`；`/api/v1/students/search/`、`/api/v1/subjects/`、`/api/v1/problem-types/` 为 Session-only | 与 `/api/v1/` 全部为 JSON 接口的直觉不符，需在重构时统一 |
 | 中 | `classes/<str:class_id>/analytics/` 使用 `str` 转换器但按整型主键查询 | 传入非数字字符串会 500 |
-| 低 | `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言”，`tests/test_url_convention.py` 实际 8 个测试方法 | 注释过期（重构后：CI 已取消 paths 过滤并改为先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除） |
+| 低 | `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言”，`tests/test_url_convention.py` 实际 8 个测试方法 | 注释过期（重构后：旧 `.github/workflows/url-ci.yml` 已删除，统一 CI 为 `.github/workflows/ci.yml`，取消 paths 过滤并改为先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除） |
 | 低 | 响应格式不统一（DRF token、`{success,...}`、`{data}`、裸对象/数组、`{results}`、`{error}`、纯文本、二进制、HTML/302 并存） | 重构时应确定统一响应信封 |
 
 ## 4. 待确认的决策点

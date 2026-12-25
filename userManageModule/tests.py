@@ -152,3 +152,96 @@ class ClassViewTest(TestCase):
         data = response.json()
         self.assertTrue(len(data['results']) > 0)
         self.assertEqual(data['results'][0]['id'], self.student_user.id)
+
+
+# ---------------------------------------------------------------------------
+# 模块级 CI 测试：仅使用 SimpleTestCase（不访问数据库、网络与 Redis）
+# 以下为追加内容，不修改上方既有测试。
+# ---------------------------------------------------------------------------
+from django.test import SimpleTestCase  # noqa: E402
+
+
+class ModuleRouteTest(SimpleTestCase):
+    """模块路由解析测试：只校验 URL 反向解析结果。"""
+
+    def test_user_page_routes(self):
+        from django.urls import reverse
+
+        self.assertEqual(reverse('user:login'), '/user/login/')
+        self.assertEqual(reverse('user:user_list'), '/user/users/')
+        self.assertEqual(reverse('user:class_list'), '/user/classes/')
+        self.assertEqual(
+            reverse('user:class_detail', args=[1]),
+            '/user/classes/1/',
+        )
+
+    def test_user_api_routes(self):
+        from django.urls import reverse
+
+        self.assertEqual(reverse('user_api:user_me'), '/api/v1/users/me/')
+        self.assertEqual(reverse('user_api:token'), '/api/v1/auth/token/')
+        self.assertEqual(
+            reverse('user_api:student_search'),
+            '/api/v1/students/search/',
+        )
+
+
+class ModuleExportTest(SimpleTestCase):
+    """模块公开导出与兼容层测试。"""
+
+    def test_views_package_exports(self):
+        from userManageModule import views
+
+        for name in (
+            'login_view',
+            'user_list',
+            'class_list_view',
+            'wx_login',
+            'UserProfileUpdateView',
+            'serializeUserInfo',
+            'admin_required',
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(views, name))
+
+    def test_class_views_shim_exports(self):
+        from userManageModule import class_views
+
+        self.assertTrue(hasattr(class_views, 'class_list_view'))
+        self.assertTrue(hasattr(class_views, 'class_detail_view'))
+
+    def test_decorators_are_callable(self):
+        from userManageModule import decorators
+
+        for name in (
+            'jwt_login_required',
+            'admin_required',
+            'student_required',
+            'teacher_required',
+        ):
+            with self.subTest(name=name):
+                decorator = getattr(decorators, name)
+                self.assertTrue(callable(decorator))
+
+    def test_services_and_selectors_importable(self):
+        import importlib
+
+        for module_name in (
+            'userManageModule.services.auth_service',
+            'userManageModule.services.user_service',
+            'userManageModule.services.class_service',
+            'userManageModule.selectors',
+        ):
+            with self.subTest(module=module_name):
+                module = importlib.import_module(module_name)
+                self.assertTrue(hasattr(module, '__name__'))
+                self.assertEqual(module.__name__, module_name)
+
+    def test_app_config(self):
+        from userManageModule.apps import UserManageModuleConfig
+
+        self.assertEqual(
+            UserManageModuleConfig.__name__,
+            'UserManageModuleConfig',
+        )
+        self.assertEqual(UserManageModuleConfig.name, 'userManageModule')

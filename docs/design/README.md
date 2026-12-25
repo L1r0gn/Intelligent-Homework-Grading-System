@@ -31,6 +31,7 @@
 | DOC-08 | [08-api-spec.md](./08-api-spec.md) | 接口约定、认证、响应与错误、全量路由清单 | `docs/vol-08-api-spec` |
 | DOC-10 | [10-modularization.md](./10-modularization.md) | 模块化重构：目标结构、命名规范、目录改名映射、共享内核与兼容 shim | 重构分支 |
 | 附录 | `99-doc-code-diff.md` | 文档与代码差异清单（交叉校对记录） | `docs/design` |
+| CI/CD | [CI.md](../CI.md) | CI 工作流结构、本地等价命令、模块 tests.py 约定、守护测试与发布流程 | 维护文档 |
 
 ## 3. 建议阅读顺序
 
@@ -55,6 +56,7 @@
 - `docs/design/`：本套设计文档，规范见 DOC-00。
 - `docs/PROJECT_MEMORY.md`：项目负责人备忘（背景、风险 R1–R10、待办），保留并继续维护。
 - `docs/URL_SPEC.md`：URL 规范化规划与实施记录，保留作为重构参考。
+- `docs/CI.md`：CI/CD 工作流结构、本地等价命令、各模块 `tests.py` 约定与发布流程。
 
 ## 6. 维护规则
 

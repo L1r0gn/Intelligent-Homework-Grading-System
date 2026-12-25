@@ -1,5 +1,7 @@
 # 智能作业批改系统
 
+[![CI](https://github.com/L1r0gn/Intelligent-Homework-Grading-System/actions/workflows/ci.yml/badge.svg)](https://github.com/L1r0gn/Intelligent-Homework-Grading-System/actions/workflows/ci.yml)
+
 一个基于 Django 的智能作业批改系统，支持用户管理、题目管理、作业批改和知识追踪等功能。
 
 详细设计文档见 [docs/design/README.md](docs/design/README.md)。
@@ -103,4 +105,11 @@ python manage.py runserver
 ```
 
 访问 http://127.0.0.1:8000 使用系统；接口统一在 `/api/v1/` 下。
+
+## CI 与发布
+
+- CI 总入口：`.github/workflows/ci.yml`（`secret-scan` / `static-checks` / `no-torch-smoke` / `django-tests`（Python 3.10、3.11 + MySQL 8 + Redis 7）/ `windows-smoke`），所有分支与 PR 都会触发。
+- 每个业务模块均有可被测试发现器发现的 `tests.py` 模块级冒烟测试；`tests/test_architecture.py`、`tests/test_module_naming.py`、`tests/test_ci_guard.py` 守护架构与 CI 配置。
+- CI 详细说明与本地等价命令见 [docs/CI.md](docs/CI.md)。
+- 发布流程：CI 全绿后创建附注标签 `v1.0`（消息 `v1.0 正式版`）并推送，`.github/workflows/release.yml` 会自动创建 GitHub Release（标题 `v1.0 正式版`）。
 

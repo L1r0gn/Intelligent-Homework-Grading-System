@@ -555,7 +555,7 @@ API 路由的分页与过滤：
 | 路径参数转换器 | 除 BKT 的两条 `classes/<str:class_id>/analytics/` 外均为 `<int:...>`；BKT 视图实际用 `className.objects.get(id=class_id)` | `<str:class_id>` 可接收任意字符串，非数字或不存在时在视图内触发异常（多被捕获为 500），与整型主键语义不符 | URL_SPEC 原则 2 要求路径参数一律 `<int:xxx>`；此处未完全符合 |
 | 页面/接口边界 | `/api/v1/` 存在 4 条 Session 路由：`/api/v1/users/`（HTML 表单 `user_add`）、`/api/v1/students/search/`、`/api/v1/subjects/`、`/api/v1/problem-types/`；`/bkt/` 下 6 条页面前缀路由返回 JSON（BKT-003~BKT-008） | 小程序按 `/api/v1/` 约定调用时可能拿到 302/HTML；页面前缀下的 JSON 接口无法通过 `bkt_api` 命名空间统一管理 | URL_SPEC 原则 1 的“页面与接口彻底分离”未完全实现 |
 | 未挂载视图 | 基线 `IntelligentHomeworkGradingSystem/views.py::helloWorld`、`userManageModule/views.py::class_add`、`create_class`、`class_detail` 定义了函数但不在任何 `urls.py` 中（重构后：上述函数与 `generate_class_code` 均已删除） | 原为死代码/旧接口残留；重构后已清理 | 不属于 URL_SPEC 已列项；重构已完成清理 |
-| 路由测试与 CI 注释 | `tests/test_url_convention.py` 实际包含 8 个测试方法（无 `key=value`、尾斜杠、snake_case、无重复名、无重复路径、API 命名空间、LOGIN_URL 可解析、登录落地页存在）；基线 `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言” | 测试本身覆盖完整；注释过期易误导评审 | 重构后 CI 已取消 paths 过滤、先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除 |
+| 路由测试与 CI 注释 | `tests/test_url_convention.py` 实际包含 8 个测试方法（无 `key=value`、尾斜杠、snake_case、无重复名、无重复路径、API 命名空间、LOGIN_URL 可解析、登录落地页存在）；基线 `.github/workflows/url-ci.yml` 注释写“6 条路由规范断言” | 测试本身覆盖完整；注释过期易误导评审 | 重构后统一 CI（`.github/workflows/ci.yml`，旧 `.github/workflows/url-ci.yml` 已删除）已取消 paths 过滤、先 `compileall` 再全量 `python manage.py test --noinput -v 2`，旧“6 条”注释已移除 |
 
 ### 8.4 认证、权限与安全相关已知问题
 
@@ -592,8 +592,8 @@ API 路由的分页与过滤：
 - 429 仅出现在 BKT 画像强制刷新冷却；项目未配置 DRF throttling，其它接口没有速率限制；也未配置全局分页与权限类。
 - `settings.py` 中 `DEFAULT_PARSER_CLASSES`、`DEFAULT_AUTHENTICATION_CLASSES`、`SIMPLE_JWT`、`LOGIN_URL='/user/login/'`、`CSRF_TRUSTED_ORIGINS`、`ALLOWED_HOSTS`、`SERVER_BASE_URL` 是接口行为的关键配置项；`CSRF_TRUSTED_ORIGINS`/`ALLOWED_HOSTS` 包含需要部署前收敛的手工维护条目（不在此重复具体值），`DEBUG` 必须通过环境变量在生产关闭。
 - `APPEND_SLASH` 未显式配置，依赖 Django 默认 `True`；若未来关闭该类中间件或改变默认行为，需要同步检查所有 miss-slash 路径。测试 `tests/test_url_convention.py` 只检查配置后的路由表，不会在运行时模拟缺失斜杠请求。
-- 测试现状：重构后 `tests/` 共 7 个测试模块（共 57 个测试方法）——`tests/test_url_convention.py` 8 个方法守护路由约定；`tests/test_authorization.py` 8 个方法覆盖提交越权、提交详情越权、作业提交列表越权等；`tests/test_p1_hardening.py` 10 个方法覆盖图片 URL/base64 与题目缓存索引回退；`tests/test_migrations.py` 3 个方法守护迁移；新增 `tests/test_module_naming.py`（6）、`tests/test_architecture.py`（7）、`tests/test_decorators.py`（15）守护命名/旧目录清理、分层依赖与装饰器契约；`userManageModule/tests.py` 16 个方法含部分页面与 `user_api:student_search` 测试；`questionManageModule`、`bktModule` 没有独立 App 测试，`assignmentAndClassModule/tests.py`、`gradingModule/tests.py`、`dktModule/tests.py` 为占位文件。
-- CI 工作流 `.github/workflows/url-ci.yml` 已取消 paths 过滤：配置 Python 3.10 后先 `python -m compileall`，再 `python manage.py check` 与全量 `python manage.py test --noinput -v 2`（覆盖 `tests/` 与各 App `tests.py`），并在 Job Summary 导出不含 Admin 的路由清单；旧注释中“6 条路由规范断言”已移除。
+- 测试现状：重构后 `tests/` 共 8 个测试模块（共 68 个测试方法）——`tests/test_url_convention.py` 8 个方法守护路由约定；`tests/test_authorization.py` 8 个方法覆盖提交越权、提交详情越权、作业提交列表越权等；`tests/test_p1_hardening.py` 10 个方法覆盖图片 URL/base64 与题目缓存索引回退；`tests/test_migrations.py` 3 个方法守护迁移；`tests/test_module_naming.py`（6）、`tests/test_architecture.py`（7）、`tests/test_decorators.py`（15）守护命名/旧目录清理、分层依赖与装饰器契约；新增 `tests/test_ci_guard.py`（11）守护 CI 配置与各模块 `tests.py` 入口；`userManageModule/tests.py` 保留 16 个既有 `TestCase` 方法并补充模块级 `SimpleTestCase`，其余 5 个业务模块的 `tests.py` 均为模块级 `SimpleTestCase`（路由反向解析、公开导出/兼容 shim 与模块级 import 边界）；批改状态机、BKT 状态更新、掌握度计算等行为回归测试仍待补齐。
+- CI 工作流已统一为 `.github/workflows/ci.yml`（旧 `.github/workflows/url-ci.yml` 已删除，见 [docs/CI.md](../CI.md)）：无 paths 过滤，包含 secret-scan、static-checks、no-torch-smoke、django-tests（Python 3.10/3.11 + MySQL 8 + Redis 7）与 windows-smoke；其中 static-checks 先 `python -m compileall` 并校验模块目录命名，django-tests 依次执行 `python manage.py check`、`python manage.py makemigrations --check --dry-run` 与全量 `python manage.py test --noinput -v 2`（覆盖 `tests/` 与各 App `tests.py`），并在 Job Summary 导出不含 Admin 的路由清单；旧注释中“6 条路由规范断言”已移除。
 
 ## 9. 关联文档
 
@@ -627,13 +627,17 @@ API 路由的分页与过滤：
   - [tests/test_module_naming.py](../../tests/test_module_naming.py)
   - [tests/test_architecture.py](../../tests/test_architecture.py)
   - [tests/test_decorators.py](../../tests/test_decorators.py)
-  - [.github/workflows/url-ci.yml](../../.github/workflows/url-ci.yml)
+  - [tests/test_ci_guard.py](../../tests/test_ci_guard.py)
+  - [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
+  - [.github/workflows/release.yml](../../.github/workflows/release.yml)
+  - [CI/CD 与发布流程](../CI.md)
 
 ## 10. 修订记录
 
 | 版本 | 日期 | 修改人 | 说明 |
 | --- | --- | --- | --- |
 | v1.0 | 2026-12-25 | 项目组 | 初稿 |
+| v1.1 | 2026-12-25 | 项目组 | 同步统一 CI 工作流 `.github/workflows/ci.yml` 与 `tests/test_ci_guard.py`，旧 `.github/workflows/url-ci.yml` 已删除；补充 [docs/CI.md](../CI.md) 链接；测试现状同步 8 个测试模块与各业务模块 `tests.py` 状态 |
 
 ## 附录 A 与 docs/URL_SPEC.md 的关系
 
@@ -661,7 +665,7 @@ API 路由的分页与过滤：
 | `submission-image` 路径与拼 URL | §4.4 警告旧路径 `/grading/submission-image/<id>/` 由 `tasks.py` 拼接；R7 亦按旧路径描述 | 实际已迁至 `/api/v1/submissions/<int:submission_id>/image/`（GRD-008）；`gradingModule/tasks.py::build_image_payload` 拼接 `{SERVER_BASE_URL}/api/v1/submissions/{id}/image/`；公网用 URL、本地/内网用 base64；`tests/test_p1_hardening.py` 锁定 | 已迁移路径并实现 base64 回退；URL_SPEC §4.4 与 PROJECT_MEMORY R7 的旧路径描述已过期；路径变更必须同步 tasks 与测试 |
 | 路径参数一律 `<int:xxx>` | §2 原则 2 | 除 BKT-005/BKT-013 的 `<str:class_id>`（视图实际按 `className.id` 查询）外均为 `<int:...>` | 未完全符合，见 §8.3 |
 | 清理旧文档与 PROJECT_MEMORY | §5 Step 6 要求更新 `PROJECT_MEMORY.md`、`api_structure.md`、`BKTModule/README.md` | 本次整理已移除旧文档，并在 `docs/PROJECT_MEMORY.md` 顶部补充现状指引、更新附录索引；`docs/URL_SPEC.md` 顶部状态已同步；过时描述汇总见 `99-doc-code-diff.md` | 已由设计文档整理处理 |
-| 路由规范测试与 CI | §5 Step 4 要求新增 `tests/test_url_convention.py` | 测试文件存在，共 8 个测试方法（实际断言多于工作流注释的“6 条”）；`url-ci.yml` 执行 `manage.py check` + `manage.py test tests` | 已实现；建议同步工作流注释与测试方法数量 |
+| 路由规范测试与 CI | §5 Step 4 要求新增 `tests/test_url_convention.py` | 测试文件存在，共 8 个测试方法（实际断言多于旧工作流注释的“6 条”）；重构后统一 CI（`.github/workflows/ci.yml`，旧 `url-ci.yml` 已删除）的 django-tests 执行 `manage.py check`、`makemigrations --check --dry-run` 与全量 `manage.py test --noinput -v 2` | 已实现；旧工作流“6 条”注释已随旧 workflow 删除 |
 
 ### A.3 使用建议
 

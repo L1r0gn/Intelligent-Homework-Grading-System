@@ -23,7 +23,7 @@
 - 目录改名映射（`BKTModule/` → `bktModule/`、`dkt_app/` → `dktModule/`、`api/` → `apiModule/`）与新增 `coreModule/`。
 - `bktModule` 的 AppConfig `label='BKTModule'` 历史兼容说明，以及 `dktModule` 页面路由 namespace 由 `dkt_app` 改为 `dkt`。
 - `coreModule` 的职责与边界；各模块 `views` / `services` / `selectors` 分层与依赖规则。
-- 兼容 shim 清单、测试守护（`tests/test_module_naming.py`、`tests/test_architecture.py`、`tests/test_decorators.py`）与后续待办。
+- 兼容 shim 清单、测试守护（`tests/test_module_naming.py`、`tests/test_architecture.py`、`tests/test_decorators.py`、`tests/test_ci_guard.py`）与后续待办。
 
 **不包含（Out of Scope）：**
 
@@ -230,7 +230,7 @@ flowchart LR
 
 ## 9. 测试守护
 
-本次重构新增三个守护测试模块（位于仓库根 `tests/`），均已落地并纳入 CI 全量测试：
+本次重构新增三个架构/命名/装饰器守护测试模块（位于仓库根 `tests/`），均已落地并纳入 CI 全量测试：
 
 | 测试模块 | 实际断言（以测试源码为准） |
 | --- | --- |
@@ -242,7 +242,9 @@ flowchart LR
 
 - 以上列出的是实际守护范围，具体断言以测试源码为准；本轮已实现 `dkt` 命名空间、`bktModule` AppConfig `name`/`label` 与旧导入路径（shim）可导入的守护断言，全部断言无条件执行，不存在按实现进度跳过的分支。
 - 既有测试继续守护：`tests/test_url_convention.py`（8 个方法，路由规范、页面/接口命名空间）、`tests/test_authorization.py`（8 个方法，越权与 patch 路径）、`tests/test_migrations.py`（3 个方法，迁移健康度；已适配新名称/label，断言本地 AppConfig `name` 为新模块名、`bktModule` 保留 `label='BKTModule'`，`dktModule` 无 ORM 模型仍被排除在「有模型必须有迁移」检查之外，且 `LOCAL_APPS`/`HISTORICAL_APP_LABELS` 两套命名都覆盖 pending model changes 检查）、`tests/test_p1_hardening.py`（10 个方法，缓存/图片与 re-export 契约）、`userManageModule/tests.py`（16 个方法）。
-- CI（`.github/workflows/url-ci.yml`）已取消 paths 过滤；配置 Python 后先 `python -m compileall`，再 `python manage.py check` 与全量 `python manage.py test --noinput -v 2`。
+- 各业务模块新增/补齐模块级 `tests.py`：6 个业务模块均需提供可被 `manage.py test` 发现的测试入口（`tests.py` 或 `tests/` 包中的 `test*.py`），入口非空、语法合法且至少定义一个类名包含 `Test` 的测试类；模块级测试以 `django.test.SimpleTestCase` 为主（不访问数据库、网络与 Redis），覆盖路由反向解析、公开导出/兼容 shim 可导入与模块级导入边界；`userManageModule/tests.py` 保留既有模型/表单/页面 `TestCase` 并补充模块级 `SimpleTestCase`。
+- 新增 `tests/test_ci_guard.py`（11 个测试方法）：只使用标准库与 `ast`（不 import 各模块 `tests.py`，不依赖 PyYAML），守护统一 CI 入口 `.github/workflows/ci.yml` 的 5 个 job、MySQL/Redis 服务、关键命令、Python 3.10/3.11 矩阵与 `push`/`pull_request`/`workflow_dispatch` 触发，禁止 `paths`/`paths-ignore` 过滤，并断言旧 `.github/workflows/url-ci.yml` 已删除；同时守护 `release.yml` 的 `tags:`、`gh release create` 与“正式版”，以及 6 个业务模块测试入口存在、非空、语法合法且含测试类。
+- CI（`.github/workflows/ci.yml`，已替代并删除旧 `.github/workflows/url-ci.yml`）已取消 paths 过滤，五个 job 覆盖密钥扫描、静态检查、无 torch 冒烟、MySQL 8 + Redis 7 下的 Python 3.10/3.11 全量测试与 Windows 冒烟；`static-checks` 先 `python -m compileall` 并校验模块目录命名，`django-tests` 依次执行 `python manage.py check`、`python manage.py makemigrations --check --dry-run` 与 `python manage.py test --noinput -v 2`；详见 [docs/CI.md](../CI.md)。
 - 新增或调整测试时不得放宽既有 URL 契约与越权断言；DKT 命名空间断言已同步为 `dkt`（路径不变）。
 
 ## 10. 后续待办
@@ -254,7 +256,7 @@ flowchart LR
 | 安全修复 | 已知缺口：无鉴权端点（`serve_submission_image`、`dktModule/views/api.py::get_student_mastery_view`、BKT learning-event 端点）、`wx_user_edit` 越权/提权、`/api/v1/` 混入 Session 路由等 | 另立项修复，详见 [DOC-03](./03-user-and-auth.md)、[DOC-05](./05-assignment-and-grading.md)、[DOC-06](./06-bkt.md)、[DOC-07](./07-dkt-and-recommendation.md)、[DOC-08](./08-api-spec.md) 与 [99-doc-code-diff.md](./99-doc-code-diff.md) |
 | 批改幂等与去重 | 无幂等键，重批会重复追加 `LearningTrace` | 另立项（按 `submission_id` 去重） |
 | 死代码清理 | `gradingModule/skill.py`、`bktModule/migration_models.py`、`assignmentAndClassModule/serializers.py`、`gradingModule/serializers.py`、未路由旧视图函数（`create_class`、`class_add`、`class_detail`、`generate_class_code`）、`IntelligentHomeworkGradingSystem/test.py`、`helloWorld` 与 `logging.basicConfig` 均已删除（见第 8 节） | 后续新增死代码按同口径确认无引用后再删 |
-| 测试补齐 | `questionManageModule`、`bktModule` 仍无独立 `tests.py`；根 `tests/` 已含 7 个测试模块（57 个方法：URL/越权/迁移/P1 加固 + 命名/架构/装饰器守护）；批改状态机、BKT 状态更新、掌握度计算缺回归测试 | 在后续迭代补齐行为回归测试 |
+| 测试补齐 | 6 个业务模块均已补齐模块级 `tests.py`（`SimpleTestCase`，不访问数据库/网络与 Redis）；根 `tests/` 已含 8 个测试模块（URL/越权/迁移/P1 加固 + 命名/架构/装饰器守护 + CI 配置/测试入口守护 `test_ci_guard.py`）；批改状态机、BKT 状态更新、掌握度计算等行为回归测试仍缺 | 在后续迭代补齐行为回归测试 |
 | 响应与时间格式统一 | 响应信封风格、时间字段时区输出尚未统一 | 由 DOC-08 收敛口径后另立项改造 |
 | 根 `file_uploads.py` shim 退场 | 业务代码已统一改用 `coreModule.uploads`；根 shim 仅在 `tests/test_architecture.py` 作为旧导入路径兼容断言被引用 | 保守保留根 shim（旧导入路径继续可用）；如需移除另评估 |
 | 文档与过程文件 | 本卷与 DOC-01~08、99 已按最终代码同步（含旧路径→新路径、删除文件/函数、测试规模与 CI 口径）；重构期共享契约 `_wip/modularization-contract.md` 为过程文件 | 重构完成后归档过程文件；后续改动继续同步各卷与 [99-doc-code-diff.md](./99-doc-code-diff.md) |
@@ -273,7 +275,7 @@ flowchart LR
 - [DOC-07 DKT 与推荐](./07-dkt-and-recommendation.md)：GRU 知识追踪、训练、推理与推荐。
 - [DOC-08 接口规范](./08-api-spec.md)：接口约定、认证、响应与全量路由。
 - [99-doc-code-diff.md](./99-doc-code-diff.md)：文档与代码差异清单。
-- `docs/PROJECT_MEMORY.md`、`docs/URL_SPEC.md`：项目记忆与 URL 规范化背景资料。
+- `docs/PROJECT_MEMORY.md`、`docs/URL_SPEC.md`：项目记忆与 URL 规范化背景资料；CI 与发布流程见 [docs/CI.md](../CI.md)。
 
 **代码目录**
 
@@ -281,7 +283,7 @@ flowchart LR
 - 共享内核与聚合：`coreModule/`、`apiModule/`。
 - 项目配置：`IntelligentHomeworkGradingSystem/`（`settings.py`、`urls.py`、`celery.py`、`views.py`）。
 - 兼容与部署：根 `file_uploads.py`（shim）、`config.example.py`、`deploy.py`、`requirements*.txt`。
-- 测试：`tests/`（含新增 `test_module_naming.py`、`test_architecture.py`、`test_decorators.py`，另有既有 `test_url_convention.py`、`test_authorization.py`、`test_migrations.py`、`test_p1_hardening.py`）。
+- 测试：`tests/`（含新增 `test_module_naming.py`、`test_architecture.py`、`test_decorators.py`、`test_ci_guard.py`，另有既有 `test_url_convention.py`、`test_authorization.py`、`test_migrations.py`、`test_p1_hardening.py`）。
 
 ## 12. 修订记录
 
@@ -289,3 +291,4 @@ flowchart LR
 | --- | --- | --- | --- |
 | v1.0 | 2026-12-25 | 项目组 | 初稿：记录模块化重构目标结构、命名规范、改名映射、共享内核、分层规则、兼容 shim、测试守护与后续待办 |
 | v1.1 | 2026-12-25 | 项目组 | 同步最终落地：§8 记录 `assignmentAndClassModule/views/meta.py` 已删除与 `gradingModule/tasks.py` re-export `_run_grading` 等细节，补充死代码已删除状态；§9 改为与 tests 实际断言一致（三个守护测试模块、实际方法数与断言）；§10/§11 同步测试与文档状态 |
+| v1.2 | 2026-12-25 | 项目组 | 补充模块级 `tests.py` 与 `tests/test_ci_guard.py` 守护说明，同步统一 CI 工作流 `.github/workflows/ci.yml` 并标注旧 `.github/workflows/url-ci.yml` 已删除；关联 [docs/CI.md](../CI.md) |

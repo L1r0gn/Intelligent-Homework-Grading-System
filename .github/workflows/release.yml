@@ -1,0 +1,50 @@
+name: Release
+
+# 推送 v* 标签时创建 GitHub Release：
+#   1. compileall 语法编译检查（不装依赖，保证标签指向的提交至少语法可编译）
+#   2. 用 gh release create 生成发布说明；同 tag 的 Release 已存在时改为更新标题
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 创建 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 配置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 语法编译检查
+        run: |
+          python -m compileall -q \
+            manage.py deploy.py file_uploads.py \
+            apiModule bktModule coreModule dktModule gradingModule \
+            userManageModule questionManageModule assignmentAndClassModule \
+            IntelligentHomeworkGradingSystem tests
+
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，更新标题"
+            gh release edit "$TAG" --title "$TAG 正式版"
+          else
+            gh release create "$TAG" --title "$TAG 正式版" --generate-notes
+          fi
