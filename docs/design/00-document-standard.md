@@ -16,10 +16,10 @@
 本规范是 `docs/design/` 下所有设计文档的统一格式与写作约束，用于支撑项目重构、代码评审与人员交接。
 
 - 本套文档描述的是基线提交处的 **as-built 现状设计**（代码实际行为），不是目标态规划。
-- 未落地的规划（例如 URL 规范化）只作为“演进方向”引用，不写入正文的现状结论。
+- URL 规范化规划与实施记录见 `docs/URL_SPEC.md`（当前路由以代码为准，已基本按该规划落地）；未落地的规划只作为“演进方向”引用，不写入正文的现状结论。
 - 代码与文档不一致时，**以代码为准**，并将差异登记到 `docs/design/99-doc-code-diff.md`。
-- 旧文档（根目录 `database_models.md`、`api_structure.md`、`project_structure.md`，以及 `questionManageModule/info.md`、`BKTModule/README.md`、`dkt_app/BUGFIX_REPORT.md`、`todo.md`）已过时或与本套文档重复，本次整理中移除，本套文档为唯一权威来源。
-- `docs/PROJECT_MEMORY.md` 与 `docs/URL_SPEC.md` 保留：前者是项目记忆与风险台账，后者是 URL 规范化规划，继续作为背景引用。
+- 旧文档（根目录 `database_models.md`、`api_structure.md`、`project_structure.md`，以及 `questionManageModule/info.md`、`BKTModule/README.md`、`dkt_app/BUGFIX_REPORT.md`、`dkt_app/templates/dkt_app/README.md`、`todo.md`）已过时或与本套文档重复，本次整理中移除，本套文档为唯一权威来源。
+- `docs/PROJECT_MEMORY.md` 与 `docs/URL_SPEC.md` 保留：前者是项目记忆与风险台账，后者是 URL 规范化规划与实施记录，继续作为背景引用。
 
 ## 2. 文档清单
 
@@ -45,7 +45,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 3. `## 2. 术语与缩写`：仅列本篇专有或需强调的术语；通用术语见本规范第 6 节。
 4. `## 3. 概述`：职责、边界、上下文（可用图）。
 5. `## 4. 详细设计`：按主题拆子节（4.1、4.2 …），覆盖核心流程、规则、状态机、配置。
-6. `## 5. 数据模型`：只引用 `[TBL-xxx](./02-data-model.md#tbl-xxx-modelname)`，不复制字段级字典；需要强调的字段用列表说明。
+6. `## 5. 数据模型`：只引用形如 `[TBL-016](./02-data-model.md#tbl-016-submission)` 的锚点链接，不复制字段级字典；需要强调的字段用列表说明。
 7. `## 6. 接口`：用 `METHOD /path/` 引用，注明视图函数与权限；完整接口目录见 DOC-08；不要自行编号 `API-*`。
 8. `## 7. 权限、事务与异常`：谁能调用、事务边界、失败与降级行为。
 9. `## 8. 约束与已知问题`：经代码 / 迁移 / `docs/PROJECT_MEMORY.md` 核实过的约束、技术债、已知缺陷；引用风险编号 R1–R10 时必须标注“仍成立 / 已修复 / 已过期”。
@@ -94,7 +94,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 - 表名必须与 Django 模型 / 迁移一致；未显式 `db_table` 的按 `<app_label>_<model_name 小写>` 生成。
 - `User` 的实际表名是 `userManageModule_user`（`AUTH_USER_MODEL = 'userManageModule.User'`）；旧文档中的 `auth_user` 是错误写法，禁止沿用。
 - `MigrationHistory` 在 `BKTModule/models.py` 与 `BKTModule/migration_models.py` 各定义了一次，映射同一张表 `bkt_migration_history`；以 `models.py` 中的注册模型为准，差异见 DOC-06 与差异清单。
-- DOC-02 中每张表的小节标题固定写成 `### TBL-xxx ModelName`（例如 `### TBL-016 Submission`），以便其它卷使用锚点链接 `./02-data-model.md#tbl-016-submission`。
+- DOC-02 中每张表的小节标题固定写成 `### TBL-xxx ModelName`（例如 `### TBL-016 Submission`），以便其它卷使用锚点链接，例如 `[TBL-016](./02-data-model.md#tbl-016-submission)`（占位写法 `#tbl-xxx-modelname` 仅为格式示例）。
 
 ### 5.2 自动生成的中间表（M2M）
 
@@ -140,7 +140,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 | 认证通道 | Session / JWT | 网页端 Session；小程序端 JWT（`Authorization: Bearer <token>`） |
 | 异步任务 | Celery | broker 与结果/调度使用 Redis（端口 6380，`db0`），缓存使用 Redis `db1` |
 | 题目详情缓存 | `question:detail:{id}` | Redis 缓存键，基础 TTL 300s，±20% 随机抖动 |
-| 缓存三件套 | 穿透 / 击穿 / 雪崩 | 分别由布隆过滤器、单飞锁、TTL 抖动防护 |
+| 缓存三件套 | 穿透 / 击穿 / 雪崩 | 分别由激活题目索引（Redis SET `question:active_ids`，早期进程内布隆已移除）、单飞锁、TTL 抖动防护 |
 | 软删除 | `is_active` | `Problem.is_active=False` 表示下架，不物理删除 |
 | 迁移历史 | `MigrationHistory` | BKT 数据迁移记录（`bkt_migration_history`） |
 
@@ -161,7 +161,7 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 - 模型名、字段名、表名、URL、状态常量必须与代码逐字一致（大小写敏感）；状态值使用 `Submission.STATUS_*` 常量名。
 - 代码引用写成 `` `path/to/file.py` 的 `ClassName.method` `` 或 `path/to/file.py::symbol`，**不写死行号**（迁移文件可写文件名）。
 - 时间统一 `Asia/Shanghai`（`USE_TZ=True`，库内存 UTC，展示层转本地）。
-- 文档间链接用相对路径：`[DOC-05](./05-assignment-and-grading.md)`；表引用：`[TBL-016](./02-data-model.md#tbl-016-submission)`。
+- 文档间链接用相对路径：`[DOC-05](./05-assignment-and-grading.md)`；表引用：`[TBL-016](./02-data-model.md#tbl-016-submission)`（示例，实际锚点见 DOC-02 的 TBL 标题）。
 - 每篇结尾“关联文档”必须列出涉及的 DOC、TBL 与代码目录。
 - 每篇正文控制在 200–600 行为宜（DOC-02 数据字典、DOC-08 接口清单不限）；重复内容用链接代替。
 
@@ -182,4 +182,5 @@ DOC-01 ~ DOC-08 必须按以下顺序组织（章节标题保持一致，无内�
 | `questionManageModule/info.md` | 20 行旧简介，内容失实 | DOC-04 |
 | `BKTModule/README.md` | 旧接口路径与规划描述，已与实现不符 | DOC-06 |
 | `dkt_app/BUGFIX_REPORT.md` | 一次性缺陷修复记录，非设计文档 | DOC-07 |
+| `dkt_app/templates/dkt_app/README.md` | 模板说明与实现不符（Chart.js / ECharts、图表元素等） | DOC-07 |
 | `todo.md` | 临时验证清单，对应事项已完成 | — |

@@ -12,7 +12,7 @@
 本目录是智能作业批改系统（Intelligent Homework Grading System，IHGS）的**现状设计基线（as-built）**，覆盖系统架构、数据表字典、各业务模块、知识追踪算法与全量接口清单，作为接下来重构的唯一权威参考。
 
 - 文档描述以当前分支代码为准；代码与文档不一致时以代码为准，并记录在 `99-doc-code-diff.md`。
-- 未落地的规划（URL 规范化等）不混入现状正文，参见 `docs/URL_SPEC.md`。
+- URL 规范化规划与实施记录见 `docs/URL_SPEC.md`（当前路由以代码为准，已基本按该规划落地）；未落地规划不混入现状正文。
 - 旧文档清理清单见 [DOC-00 第 10 节](./00-document-standard.md)。
 
 ## 2. 文档地图
@@ -52,7 +52,7 @@
 
 - `docs/design/`：本套设计文档，规范见 DOC-00。
 - `docs/PROJECT_MEMORY.md`：项目负责人备忘（背景、风险 R1–R10、待办），保留并继续维护。
-- `docs/URL_SPEC.md`：URL 规范化规划（尚未实施），保留作为重构参考。
+- `docs/URL_SPEC.md`：URL 规范化规划与实施记录，保留作为重构参考。
 
 ## 6. 维护规则
 
