@@ -2,6 +2,8 @@
 
 一个基于 Django 的智能作业批改系统，支持用户管理、题目管理、作业批改和知识追踪等功能。
 
+详细设计文档见 [docs/design/README.md](docs/design/README.md)。
+
 ## 技术栈
 
 - **后端框架**: Django 4.2 + Django REST Framework
@@ -65,7 +67,7 @@ python deploy.py prod --workers 4           # 生产模式：collectstatic + Cel
 
    ```bash
    pip install -r requirements.txt
-   # 依赖清单目前缺 torch / numpy，DKT 与推荐模块需要手动补：
+   # requirements.txt 已包含 torch 与 numpy；如安装失败可手动补：
    pip install torch numpy
    ```
 

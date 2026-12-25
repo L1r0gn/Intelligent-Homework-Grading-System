@@ -1,6 +1,6 @@
 # URL 规范化改造规格（v1）
 
-> 状态：待执行（等 `questionRedisCache` PR 合并后，从 `main` 开新分支实施）
+> 状态：已实施（2026-10-31 分支 `refactor/url-normalization` 完成初版落地，见第 9 节；后续新增路由以代码与 `docs/design/08-api-spec.md` 为准）
 > 范围：全量重写，小程序客户端同步切换
 > 依据：现有 101 条路由的逐条审计
 
